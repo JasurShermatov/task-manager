@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { get, post, put, getToken, setToken } from "@/lib/api";
-import { Avatar, Modal, Spinner } from "@/components/ui";
+import { Icon, Avatar, Modal, Spinner } from "@/components/ui";
 import Login from "@/components/views/Login";
 import Chat from "@/components/views/Chat";
 import BossDashboard from "@/components/views/BossDashboard";
@@ -36,8 +36,9 @@ function Account({ user, onClose, onSaved }) {
     } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
   }
   return (
-    <Modal title="Hisobim" onClose={onClose}>
+    <Modal title="Login va parol" onClose={onClose}>
       <form className="col" onSubmit={save}>
+        <div className="small muted">Kirish uchun login va parolingizni shu yerda o'zgartirasiz. Saqlash uchun joriy parol kerak. Parol o'zgarsa, boshqa qurilmalardagi kirishlar yopiladi.</div>
         <div className="field"><label className="label">Login</label>
           <input className="input" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" /></div>
         <div className="field"><label className="label">Yangi parol</label>
@@ -107,7 +108,7 @@ export default function App() {
   const navItems = NAV[user.role].filter(([name]) => name !== "group" || user.role === "boss" || badge.group_member);
   let body = null;
   if (view.name === "chat") body = <Chat key={view.params.text || "chat"} user={user} initialText={view.params.text} />;
-  else if (view.name === "home") body = <HeadCabinet user={user} go={go} />;
+  else if (view.name === "home") body = <HeadCabinet user={user} go={go} openAccount={() => setAccount(true)} />;
   else if (view.name === "dashboard") body = <BossDashboard user={user} go={go} />;
   else if (view.name === "profile") body = <Profile user={user} userId={view.params.id || user.id} go={go} />;
   else if (view.name === "tasks") body = <MyTasks user={user} />;
@@ -134,6 +135,7 @@ export default function App() {
             <div style={{ fontWeight: 600, lineHeight: 1.2 }}>{user.name}</div>
             <div className="small muted">{user.role === "head" ? user.department : ROLE[user.role]}</div>
           </div>
+          <button className="btn ghost icon" onClick={() => setAccount(true)} title="Login va parolni o'zgartirish" aria-label="Login va parolni o'zgartirish"><Icon name="key" /></button>
           <button className="btn ghost sm" onClick={logout} title="Chiqish">Chiqish</button>
         </div>
       </aside>

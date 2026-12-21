@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useApi, Pill, Spinner, StatBar, StatLegend, fmtLeft } from "@/components/ui";
+import { Icon, useApi, Pill, Spinner, StatBar, StatLegend, fmtLeft } from "@/components/ui";
 
 const ORDER = { overdue: 0, incomplete: 1, open: 2 };
 const MONTHS = ["Yan", "Fev", "Mar", "Apr", "May", "Iyn", "Iyl", "Avg", "Sen", "Okt", "Noy", "Dek"];
@@ -28,7 +28,7 @@ function summary(active) {
   return parts.join(", ") + ".";
 }
 
-export default function HeadCabinet({ user, go }) {
+export default function HeadCabinet({ user, go, openAccount }) {
   const tasksQ = useApi("/api/tasks", { interval: 10000 });
   const profQ = useApi(`/api/profile/${user.id}?period=month`, { interval: 30000 });
   const groupQ = useApi("/api/groups", { interval: 15000 });
@@ -49,8 +49,13 @@ export default function HeadCabinet({ user, go }) {
   return (
     <div className="page cab">
       <header className="cab-hello">
-        <h1 className="h1">{greeting()}, {user.name.split(" ")[0]}</h1>
-        <p className="cab-lead">{tasksQ.loading ? "Yuklanmoqda…" : summary(active)}</p>
+        <div>
+          <h1 className="h1">{greeting()}, {user.name.split(" ")[0]}</h1>
+          <p className="cab-lead">{tasksQ.loading ? "Yuklanmoqda…" : summary(active)}</p>
+        </div>
+        {openAccount && (
+          <button type="button" className="btn sm cab-account" onClick={openAccount}><Icon name="key" size={15} /> Login va parol</button>
+        )}
       </header>
 
       <div className="cab-grid">

@@ -85,6 +85,7 @@ const ICONS = {
   stop: <rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none" />,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M5.5 15H5a2 2 0 01-2-2V5a2 2 0 012-2h8a2 2 0 012 2v.5" /></>,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  key: <><circle cx="8" cy="15" r="4.2" /><path d="M11.2 12L20 3.5M16.5 7l2.8 2.8M14 9.5l2 2" /></>,
   retry: <><path d="M4 12a8 8 0 0113.7-5.7L20 8.5" /><path d="M20 4v4.5h-4.5M20 12a8 8 0 01-13.7 5.7L4 15.5" /><path d="M4 20v-4.5h4.5" /></>,
 };
 export function Icon({ name, size = 18 }) {
