@@ -288,6 +288,9 @@ def settings_put(c):
             v = _clean_key(v)
             if not v:
                 continue
+            if not v.startswith("sk-"):
+                raise ApiError("Bu API kalit emas. Kalit «sk-» bilan boshlanadi: OpenAI kaliti platform.openai.com → API keys bo'limidan, "
+                               "Claude kaliti console.anthropic.com → API Keys bo'limidan olinadi. Login, parol yoki boshqa matn bu yerga qo'yilmaydi.")
         db.set_setting(k, v)
     _fix_keys()
     if memory.model_name() != before:
@@ -347,8 +350,12 @@ def transcribe(c):
                       headers={"Authorization": "Bearer " + key},
                       files={"file": (name or "audio.webm", raw, mime or "audio/webm")},
                       data={"model": db.setting("stt_model")})
+    if r.status_code == 401:
+        raise ApiError("Ovozli xabar ishlamadi: OpenAI kaliti noto'g'ri. Admin Sozlamalar'da OpenAI kalitini qayta kiritsin (platform.openai.com → API keys).")
+    if r.status_code == 429:
+        raise ApiError("Ovozli xabar ishlamadi: OpenAI hisobida mablag' yo'q yoki limit tugagan (platform.openai.com → Billing).")
     if r.status_code != 200:
-        raise ApiError(f"Ovozni o'qib bo'lmadi: {r.text[:200]}")
+        raise ApiError(f"Ovozni o'qib bo'lmadi ({r.status_code}). Matn bilan yozib ko'ring.")
     return {"text": r.json().get("text", "")}
 
 
@@ -721,11 +728,23 @@ async def health(request):
 
 
 @contextlib.asynccontextmanager
+def _unanswered():
+    """Server qayta ishga tushganda javobi uzilib qolgan savollar: egasiga xabar beriladi (aks holda chat jim qolib ketadi)."""
+    for u in db.q("SELECT id FROM users WHERE role IN ('boss','head')"):
+        m = db.one("SELECT role, created_at FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT 1", (u["id"],))
+        if m and m["role"] == "user" and sources._age(m["created_at"]) < 6 * 3600:
+            tasks.notify(u["id"], "⚠️ Tizim yangilanayotgan paytda oxirgi xabaringizga javob uzilib qoldi. Iltimos, uni qayta yuboring.", kind="error")
+
+
 async def lifespan(app):
     db.init()
     auth.ensure_admin()
     sources.migrate_private()
     _fix_keys()
+    try:
+        _unanswered()
+    except Exception as e:
+        print("[start] javobsiz xabarlar:", repr(e)[:200])
     memory.start_worker()
     threading.Thread(target=_background, daemon=True).start()
     yield

@@ -3,6 +3,7 @@ AI faqat ikki ishni qiladi: rahbar xabaridan vazifani ajratadi, bo'lim boshlig'i
 Administrator guruhlarda ko'rinmaydi va qatnashmaydi."""
 import json
 import threading
+import time
 
 from . import agent, clock, config, db, llm, tasks
 
@@ -84,6 +85,14 @@ def view(m: dict, me: dict) -> dict:
             "files": files, "tasks": cards}
 
 
+_ai_busy = {}   # guruh id -> AI ishlay boshlagan vaqt
+
+
+def ai_busy(gid: int) -> bool:
+    t = _ai_busy.get(gid)
+    return bool(t) and time.time() - t < 300
+
+
 def state(me: dict, gid: int) -> dict:
     g = get(gid)
     if not g:
@@ -93,7 +102,8 @@ def state(me: dict, gid: int) -> dict:
     if mem:
         msgs = [view(m, me) for m in db.q("SELECT * FROM group_msgs WHERE group_id=? ORDER BY id DESC LIMIT 200", (gid,))[::-1]]
     return {"group": {"id": g["id"], "name": g["name"]} if mem else None, "member": mem, "can_manage": me["role"] == "boss",
-            "members": members(gid) if mem else [], "candidates": tasks.heads() if me["role"] == "boss" else [], "messages": msgs}
+            "members": members(gid) if mem else [], "candidates": tasks.heads() if me["role"] == "boss" else [], "messages": msgs,
+            "ai_busy": mem and ai_busy(gid)}
 
 
 def last_id_for(me: dict) -> int:
@@ -183,9 +193,17 @@ def post(user: dict, gid: int, text: str, file_ids=None) -> dict:
         raise ValueError("Xabar bo'sh")
     mid = db.run("INSERT INTO group_msgs(group_id,user_id,content,meta,created_at) VALUES(?,?,?,?,?)",
                  (gid, user["id"], text, json.dumps({"file_ids": file_ids}), db.now()))
-    job = (lambda: _ai_boss(gid, user, text)) if user["role"] == "boss" else (lambda: _ai_head(gid, user, text, file_ids))
+    inner = (lambda: _ai_boss(gid, user, text)) if user["role"] == "boss" else (lambda: _ai_head(gid, user, text, file_ids))
+
+    def job():
+        _ai_busy[gid] = time.time()          # guruhda «AI ko'rib chiqmoqda…» ko'rinib turadi
+        try:
+            inner()
+        finally:
+            _ai_busy.pop(gid, None)
     if config.MOCK_LLM:
         job()
     else:   # AI qismi fonda: xabar darhol ko'rinadi, AI qatori bir necha soniyada qo'shiladi
+        _ai_busy[gid] = time.time()
         threading.Thread(target=job, daemon=True).start()
     return view(db.one("SELECT * FROM group_msgs WHERE id=?", (mid,)), user)

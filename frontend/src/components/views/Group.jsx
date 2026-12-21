@@ -111,7 +111,7 @@ export default function Group({ user, groupId, onBack }) {
     if (!alive.current) return;
     const ms = r.messages || [];
     const last = ms.length ? ms[ms.length - 1].id : 0;
-    const s = `${ms.length}:${last}:${(r.members || []).length}:${r.member ? 1 : 0}:${(r.candidates || []).length}`;
+    const s = `${ms.length}:${last}:${(r.members || []).length}:${r.member ? 1 : 0}:${(r.candidates || []).length}:${r.ai_busy ? 1 : 0}`;
     if (force || s !== sig.current) {
       sig.current = s;
       setData({ ...r, messages: ms, members: r.members || [], candidates: r.candidates || [] });
@@ -126,7 +126,7 @@ export default function Group({ user, groupId, onBack }) {
       try { await load(true); } catch (e) { if (alive.current) setErr(e.message); }
       if (alive.current) setLoading(false);
     })();
-    const t = setInterval(() => { if (!sendingRef.current) load().catch(() => {}); }, 4000);
+    const t = setInterval(() => { if (!sendingRef.current) load().catch(() => {}); }, 2000);
     return () => { alive.current = false; clearInterval(t); };
   }, [load]);
 
@@ -377,6 +377,14 @@ export default function Group({ user, groupId, onBack }) {
               {pending.content && <div className="chat-bubble">{pending.content}</div>}
               <Attachments files={pending.files} />
               <div className="grp-sending">Yuborilmoqda…</div>
+            </div>
+          )}
+          {!notIn && data && data.ai_busy && (
+            <div className="chat-msg ai">
+              <div className="chat-mark">AI</div>
+              <div className="chat-typing" role="status" aria-live="polite">
+                <div className="chat-typing-bubble"><span className="chat-dots"><i /><i /><i /></span><span>AI ko'rib chiqmoqda</span></div>
+              </div>
             </div>
           )}
         </div>

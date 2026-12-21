@@ -152,7 +152,7 @@ export default function Chat({ user, initialText }) {
     toBottom();
     const id = requestAnimationFrame(toBottom);
     return () => cancelAnimationFrame(id);
-  }, [messages, pending, sending, loading, toBottom]);
+  }, [messages, pending, sending, remoteBusy, loading, toBottom]);
 
   // textarea avto-balandlik
   useEffect(() => {
@@ -174,6 +174,9 @@ export default function Chat({ user, initialText }) {
   useEffect(() => {
     if (!thinking) setErr((e) => (e && e.includes("tayyorlanmoqda") ? "" : e));
   }, [thinking, messages]);
+
+  const longWait = thinking && waited >= 15;
+  useEffect(() => { if (longWait && atBottom.current) toBottom(); }, [longWait, toBottom]);
 
   // chiqishda mikrofonni bo'shatish
   useEffect(() => () => {
@@ -472,10 +475,12 @@ export default function Chat({ user, initialText }) {
           {thinking && (
             <div className="chat-msg ai">
               <div className="chat-mark">AI</div>
-              <div className="chat-thinking">
-                <span className="chat-dots"><i /><i /><i /></span>
-                <span>AI o'ylayapti…</span>
-                {waited >= 15 && <span className="muted small">ma'lumotlar o'rganilmoqda — chuqur savolda bir necha daqiqa olishi mumkin · {mmss(waited)}</span>}
+              <div className="chat-typing" role="status" aria-live="polite">
+                <div className="chat-typing-bubble">
+                  <span className="chat-dots"><i /><i /><i /></span>
+                  <span>{waited < 15 ? "AI yozmoqda" : "AI ma'lumotlarni o'rganmoqda"}</span>
+                </div>
+                {waited >= 15 && <div className="chat-typing-note">Chuqur savolda bir necha daqiqa olishi mumkin · {mmss(waited)}</div>}
               </div>
             </div>
           )}

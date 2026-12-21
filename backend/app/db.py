@@ -113,8 +113,10 @@ def init():
 
 def setting(key: str, default: str = "") -> str:
     r = one("SELECT value FROM settings WHERE key=?", (key,))
-    if r is not None and key in config.SECRET_KEYS:
-        return r["value"] or ""          # kalit o'chirilgan bo'lsa bo'sh qoladi
+    if key in config.SECRET_KEYS:
+        v = (r["value"] or "") if r is not None else (config.DEFAULT_SETTINGS.get(key, default) or default)
+        v = "".join(ch for ch in v if 33 <= ord(ch) < 127)
+        return v if v.startswith("sk-") else ""     # API kalit emas (boshqa matn qo'yilgan) — kiritilmagan hisoblanadi
     if r is None or r["value"] is None or r["value"] == "":
         return config.DEFAULT_SETTINGS.get(key, default) or default
     return r["value"]
