@@ -219,6 +219,8 @@ def users_update(c):
         if len(str(d["password"])) < 4:
             raise ApiError("Parol kamida 4 belgi")
         db.run("UPDATE users SET pass_hash=? WHERE id=?", (auth.hash_password(str(d["password"])), uid))
+        # parol tiklandi — shu xodimning eski kirishlari yopiladi (admin o'zinikini o'zgartirsa, joriy kirishi qoladi)
+        db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", (uid, c["token"]))
     return {"user": auth.public(db.one("SELECT * FROM users WHERE id=?", (uid,)))}
 
 
