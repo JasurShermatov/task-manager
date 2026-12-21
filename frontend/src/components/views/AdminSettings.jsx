@@ -154,12 +154,15 @@ export default function AdminSettings({ user }) {
                     <input className="input mono" value={form.llm_fast_model || ""} onChange={set("llm_fast_model")} />
                   </Field>
                 </div>
-                <label className="adm-check">
-                  <input type="checkbox" checked={form.web_search === "1"} onChange={setBool("web_search")} />
-                  <span>Internetdan qidirishga ruxsat</span>
-                </label>
               </>
             )}
+            <label className="adm-check">
+              <input type="checkbox" checked={form.web_search === "1"} onChange={setBool("web_search")} />
+              <span>Internetdan qidirishga ruxsat (bozor, tajriba, yangiliklar bo'yicha savollar uchun)</span>
+            </label>
+            <Field label="Rahbar yordamchisi uchun ko'rsatmalar" hint="AI rahbar bilan qanday gaplashishi va qanday ishlashi. Rahbarga qanday murojaat qilish, javob uslubi, nimaga e'tibor berish — shu yerda. Har suhbatda qo'llanadi.">
+              <textarea className="textarea" rows={12} value={form.boss_instructions || ""} onChange={set("boss_instructions")} />
+            </Field>
           </div>
 
           <div className="card col">

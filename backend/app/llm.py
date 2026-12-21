@@ -232,6 +232,46 @@ def forced_tool(system, user_content, tool, model=None, user_id=None):
     raise LLMError("Tuzilgan javob kelmadi")
 
 
+def openai_web_search(query: str, user_id=None) -> dict:
+    """Internet qidiruv: OpenAI Responses API'ning web_search tool'i orqali. -> {answer, sources}"""
+    query = (query or "").strip()
+    if not query:
+        return {"error": "Qidiruv so'rovi bo'sh"}
+    if config.MOCK_LLM:
+        return {"answer": f"[SINOV] «{query}» bo'yicha natija.", "sources": []}
+    key = db.setting("openai_api_key")
+    if not key:
+        return {"error": "OpenAI kaliti kiritilmagan"}
+    model = resolve_model("fast")
+    try:
+        r = requests.post("https://api.openai.com/v1/responses", timeout=240, headers={"Authorization": "Bearer " + key},
+                          json={"model": model, "tools": [{"type": "web_search"}],
+                                "input": "Internetdan qidirib, quyidagi so'rovga aniq faktlar, raqamlar va sanalar bilan javob ber. "
+                                         "Faqat ishonchli manbalarga tayan, taxmin qo'shma.\n\nSo'rov: " + query})
+    except requests.RequestException as e:
+        return {"error": f"Qidiruvda tarmoq xatosi: {str(e)[:150]}"}
+    if r.status_code != 200:
+        try:
+            msg = r.json().get("error", {}).get("message", r.text[:200])
+        except Exception:
+            msg = r.text[:200]
+        return {"error": f"Qidiruv ishlamadi ({r.status_code}): {msg}"}
+    data = r.json()
+    text, srcs, seen = [], [], set()
+    for item in data.get("output") or []:
+        if item.get("type") != "message":
+            continue
+        for c in item.get("content") or []:
+            if c.get("type") == "output_text":
+                text.append(c.get("text", ""))
+                for a in c.get("annotations") or []:
+                    if a.get("type") == "url_citation" and a.get("url") and a["url"] not in seen:
+                        seen.add(a["url"]); srcs.append({"title": a.get("title", ""), "url": a["url"]})
+    u = data.get("usage") or {}
+    _record(user_id, model + " (web)", {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)})
+    return {"answer": "\n".join(text).strip()[:12000] or "Natija topilmadi", "sources": srcs[:12]}
+
+
 # ---------------- soxta model (faqat test/demo, MOCK_LLM=1) ----------------
 def _last_user(messages):
     m = messages[-1]

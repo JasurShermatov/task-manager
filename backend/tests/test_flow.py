@@ -64,8 +64,13 @@ with TestClient(app) as c:
     assert len(call("GET", "/api/sources", jasur)[1]["sources"]) == 1 and call("GET", "/api/sources", parvina)[1]["sources"] == []
     assert call("GET", "/api/sources", boss)[1]["sources"] == [] and len(call("GET", "/api/sources", adm)[1]["sources"]) == 1   # manba shaxsiy
     from app import sources as _src
-    assert "error" in _src.sql_query({"id": 2, "role": "boss", "department": ""}, "select count(*) from src1_1")       # rahbar AI'si ham o'qiy olmaydi
+    # rahbar manbani ro'yxatda ko'rmaydi, lekin uning AI'si o'qiy oladi; boshqa bo'lim boshlig'i o'qiy olmaydi
+    _boss = {"id": 2, "role": "boss", "department": ""}
+    assert _src.sql_query(_boss, "select count(*) from src1_1")["rows"] == [[2]]
     assert _src.sql_query({"id": 3, "role": "head", "department": "Marketing"}, "select count(*) from src1_1")["rows"] == [[2]]
+    assert "error" in _src.sql_query({"id": 4, "role": "head", "department": "Moliya"}, "select count(*) from src1_1")
+    assert _src.describe_data(_boss, department="Marketing")["tables"][0]["ulagan"] == "Jasur Shermatov"
+    assert "ulamagan" in _src.describe_data(_boss, department="Yuridik")["note"] and "topilmadi" in _src.describe_data(_boss, query="zzz")["note"]
     sid = r["source"]["id"]
     assert call("DELETE", f"/api/sources/{sid}", parvina)[0] == 404
     # 7) chat tarixi, xotira, sozlamalar

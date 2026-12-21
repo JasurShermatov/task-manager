@@ -1,5 +1,6 @@
 """HTTP API (Starlette) + fon ishlari (muddat nazorati, manba sinxroni, xotira indeksi)."""
 import contextlib
+import os
 import json
 import mimetypes
 import secrets
@@ -220,7 +221,7 @@ def users_update(c):
 
 
 # ---------------- admin: sozlamalar ----------------
-EDITABLE = ["company_name", "llm_provider", "openai_llm_model", "openai_fast_model", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "openai_api_key", "stt_model",
+EDITABLE = ["company_name", "boss_instructions", "llm_provider", "openai_llm_model", "openai_fast_model", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "openai_api_key", "stt_model",
             "embed_provider", "openai_embed_model", "ollama_url", "ollama_embed_model", "work_start", "work_end",
             "work_days", "short_deadline_hours", "history_messages", "memory_top_k", "source_sync_minutes", "daily_report_time"]
 
@@ -315,19 +316,48 @@ def transcribe(c):
 
 
 # ---------------- chat ----------------
+_busy = {}   # user_id -> javob tayyorlana boshlagan vaqt (fonda ishlayotgan AI)
+
+
+def _is_busy(uid: int) -> bool:
+    t = _busy.get(uid)
+    return bool(t) and time.time() - t < 1500
+
+
 @api("boss", "head")
 def chat_get(c):
     rows = db.q("SELECT * FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT 200", (c["user"]["id"],))[::-1]
-    return {"messages": [agent.msg_view(m) for m in rows]}
+    return {"messages": [agent.msg_view(m) for m in rows], "busy": _is_busy(c["user"]["id"])}
 
 
 @api("boss", "head")
 def chat_post(c):
+    u = c["user"]
     text = str(c["data"].get("text", ""))
     fids = [int(x) for x in c["data"].get("file_ids", []) or []]
     if not text.strip() and not fids:
         raise ApiError("Xabar bo'sh")
-    return {"message": agent.chat_turn(c["user"], text, fids)}
+    if config.MOCK_LLM and not os.environ.get("CHAT_ASYNC"):
+        return {"message": agent.chat_turn(u, text, fids)}
+    if _is_busy(u["id"]):
+        raise ApiError("Oldingi savolga javob hali tayyorlanmoqda — bir oz kuting", 409)
+    # Chuqur tahlil bir necha daqiqa olishi mumkin, tarmoq (Cloudflare) esa uzoq so'rovni uzadi —
+    # shuning uchun javob fonda tayyorlanadi, sahifa uni o'zi so'rab oladi.
+    _busy[u["id"]] = time.time()
+
+    def work():
+        try:
+            agent.chat_turn(u, text, fids)
+        except Exception as e:
+            print("[chat] xato:", repr(e)[:300])
+            try:
+                tasks.notify(u["id"], f"⚠️ Javob tayyorlashda xatolik: {str(e)[:200]}", kind="error")
+            except Exception:
+                pass
+        finally:
+            _busy.pop(u["id"], None)
+    threading.Thread(target=work, daemon=True).start()
+    return {"pending": True}
 
 
 @api("boss", "head")

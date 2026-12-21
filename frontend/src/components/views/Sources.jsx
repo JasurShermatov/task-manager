@@ -360,7 +360,9 @@ export default function Sources({ user }) {
       <div className="page-head">
         <div className="grow">
           <div className="h1">Integratsiyalar</div>
-          <div className="sub">Ulangan manbalardan AI aniq raqamlarni o'qiydi. Siz ulagan manbani faqat siz va sizning AI yordamchingiz ko'radi.</div>
+          <div className="sub">{user.role === "boss"
+            ? "Bu yerda faqat siz ulagan manbalar turadi. Bo'lim boshliqlari o'z manbalarini o'zlari ulaydi — ular bu ro'yxatda ko'rinmaydi, lekin AI yordamchingiz savolingizga javob berishda ulardan ma'lumot oladi."
+            : "Ulangan manbalardan AI aniq raqamlarni o'qiydi. Manbani siz ulaysiz va siz uzasiz; uni boshqa bo'limlar ko'rmaydi. Rahbarning AI yordamchisi undan ma'lumot ola oladi."}</div>
         </div>
         <button className="btn primary" onClick={() => setAdding(true)}>+ Manba ulash</button>
       </div>

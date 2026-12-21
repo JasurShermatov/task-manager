@@ -54,7 +54,8 @@ def _tools(user: dict):
                         "Jadvallar ko'p bo'lsa avval katalog (nom va qatorlar soni) qaytadi — keyin keraklilarini tables=[...] bilan so'ra.",
          "input_schema": {"type": "object", "properties": {
              "tables": {"type": "array", "items": {"type": "string"}, "description": "Tafsiloti kerak jadval nomlari (15 tagacha)"},
-             "query": {"type": "string", "description": "Katalogni toraytirish uchun kalit so'z (masalan: sotuv, to'lov, lead)"}}}},
+             "query": {"type": "string", "description": "Katalogni toraytirish uchun kalit so'z (masalan: sotuv, to'lov, lead)"},
+             "department": {"type": "string", "description": "Faqat shu bo'lim ulagan manbalar (rahbar uchun), masalan: Marketing, Moliya, Yuridik"}}}},
         {"name": "sql_query",
          "description": "Ulangan jadvallar ustida faqat-o'qish SQLite SELECT. Har qanday son, yig'indi, sanash, "
                         "taqqoslash SHU orqali hisoblanadi — hech qachon boshdan hisoblama.",
@@ -67,7 +68,15 @@ def _tools(user: dict):
              "scope": {"type": "string", "enum": ["user", "department", "company"]}}, "required": ["text"]}},
     ]
     if db.setting("web_search", "1") == "1":
-        t.append({"type": "web_search_20250305", "name": "web_search", "max_uses": 5})
+        if llm.provider() == "openai":
+            t.append({"name": "web_search",
+                      "description": "Internetdan qidiradi va manbalari bilan qisqa xulosa qaytaradi: bozor, raqobatchilar, qonunchilik, "
+                                     "narxlar, yangiliklar, jahon va O'zbekiston tajribasi. Ichki ma'lumot uchun emas.",
+                      "input_schema": {"type": "object", "properties": {
+                          "query": {"type": "string", "description": "Aniq qidiruv so'rovi (kerak bo'lsa yil va mamlakat bilan)"}},
+                          "required": ["query"]}})
+        else:
+            t.append({"type": "web_search_20250305", "name": "web_search", "max_uses": 5})
     return t
 
 
@@ -110,9 +119,12 @@ def _execute(user: dict, created: list, file_ids=None):
             rows = memory.search(user, inp.get("query", ""), k=12, kinds=inp.get("kinds"))
             return {"results": [{"tur": r["kind"], "sarlavha": r["title"], "bolim": r["department"],
                                  "sana": clock.fmt_local(r["created_at"]), "matn": r["text"][:1500]} for r in rows]}
+        if name == "web_search":
+            return llm.openai_web_search(inp.get("query", ""), user_id=user["id"])
         if name == "describe_data":
             sources.refresh_stale(user)     # Sheets/API manbalari eskirgan bo'lsa shu yerda yangilanadi
-            return sources.describe_data(user, inp.get("tables"), inp.get("query") or "")
+            return sources.describe_data(user, inp.get("tables"), inp.get("query") or "",
+                                         (inp.get("department") or "") if user["role"] == "boss" else "")
         if name == "sql_query":
             sources.refresh_for_sql(user, inp.get("sql", ""))   # ERP jadvallari so'rov oldidan yangilanadi
             return sources.sql_query(user, inp.get("sql", ""))
@@ -143,6 +155,16 @@ def _system(user: dict, query: str) -> str:
 5. Muddat: rahbar aytgan bo'lsa shuni qo'y (deadline_at yoki deadline_hours). Aytmagan bo'lsa: qisqa aniq savol (raqam, holat, ha/yo'q) — deadline_hours={db.setting('short_deadline_hours')}; kattaroq ish — until_end_of_day=true.
 6. Vazifa yuborilgach bir gap bilan tasdiqla: kimga, nima, muddat qachon.
 7. Rahbar hech kimning ismini aytmay savol bersa — bu senga savol: o'zing ma'lumotdan javob ber.""")
+        deps = sorted({h["department"] for h in hs if h["department"]})
+        p.append("BO'LIMLAR MA'LUMOTI: har bo'lim boshlig'i o'z manbalarini (ERP, jadvallar, fayllar) o'zi ulaydi. Sen ularning hammasidan o'qiy olasan. "
+                 "Bo'limlar: " + (", ".join(deps) or "—") + """.
+- Savol bir bo'limga tegishli bo'lsa (yuridik, moliya, kadrlar, marketing, qurilish…) — avval describe_data(department='…') bilan AYNAN o'sha bo'lim manbalarini ko'r, keyin sql_query / search_memory.
+- Umumiy (kompaniya miqyosidagi) savolda — hamma bo'limlar manbalarini ko'rib chiq: describe_data() manbalar xulosasini beradi, query bilan toraytir.
+- Bo'lim hech narsa ulamagan yoki so'ralgan ma'lumot unda yo'q bo'lsa — muloyim qilib ayt: «<Bo'lim> bo'limi bu haqida hali ma'lumot joylashtirmagan ekan» va taklif qil: «Xohlasangiz, <bo'lim boshlig'i ismi>ga shuni tayyorlab berishni vazifa qilib yuboraman». Rahbar rozi bo'lsa — create_task.
+- Qaysi raqam qaysi bo'lim manbasidan olinganini ayt.""")
+        extra = (db.setting("boss_instructions") or "").strip()
+        if extra:
+            p.append("RAHBAR YORDAMCHISI UCHUN KO'RSATMALAR:\n" + extra)
     else:
         p.append("Sen shu bo'lim boshlig'ining shaxsiy yordamchisisan: uning bo'limi ma'lumotlari, vazifalari va internet "
                  "asosida tahlil qilasan, strategiya va yechim taklif qilasan. Faqat shu foydalanuvchining o'zi ulagan manbalarni ko'rasan.")
@@ -216,7 +238,8 @@ def chat_turn(user: dict, text: str, file_ids=None) -> dict:
     messages = history + [{"role": "user", "content": content}]
     created = []
     try:
-        reply = llm.run_agent(_system(user, text), messages, _tools(user), _execute(user, created, file_ids), user_id=user["id"])
+        reply = llm.run_agent(_system(user, text), messages, _tools(user), _execute(user, created, file_ids), user_id=user["id"],
+                              max_steps=30 if user["role"] == "boss" else 16, max_tokens=8000)
     except llm.LLMError as e:
         reply = f"⚠️ {e}"
     except Exception as e:

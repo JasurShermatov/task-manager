@@ -99,6 +99,7 @@ export default function Chat({ user, initialText }) {
   const [pending, setPending] = useState(null); // optimistik foydalanuvchi xabari
   const [err, setErr] = useState("");
   const [waited, setWaited] = useState(0);
+  const [remoteBusy, setRemoteBusy] = useState(false);   // javob serverda fonda tayyorlanmoqda (sahifa qayta ochilgan bo'lsa ham)
   const [recording, setRecording] = useState(false);
   const [recSec, setRecSec] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
@@ -130,6 +131,8 @@ export default function Chat({ user, initialText }) {
       sig.current = s;
       setMessages(ms);
     }
+    setRemoteBusy(!!r.busy);
+    return r;
   }, []);
 
   // birinchi yuklash + har 6 soniyada yangilash (yuborish paytida emas)
@@ -160,11 +163,12 @@ export default function Chat({ user, initialText }) {
   }, [text]);
 
   // kutish hisoblagichi
+  const thinking = sending || remoteBusy;
   useEffect(() => {
-    if (!sending) { setWaited(0); return; }
+    if (!thinking) { setWaited(0); return; }
     const t = setInterval(() => setWaited((w) => w + 1), 1000);
     return () => clearInterval(t);
-  }, [sending]);
+  }, [thinking]);
 
   // chiqishda mikrofonni bo'shatish
   useEffect(() => () => {
@@ -179,7 +183,7 @@ export default function Chat({ user, initialText }) {
     if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   }
 
-  const canSend = (text.trim().length > 0 || files.length > 0) && !sending && !uploading && !transcribing;
+  const canSend = (text.trim().length > 0 || files.length > 0) && !thinking && !uploading && !transcribing;
 
   async function send() {
     if (!canSend) return;
@@ -189,8 +193,20 @@ export default function Chat({ user, initialText }) {
     setText(""); setFiles([]); setErr("");
     setSending(true); sendingRef.current = true; atBottom.current = true;
     try {
-      await post("/api/chat", { text: t, file_ids: sent.map((f) => f.id) });
-      await load(true);
+      const res = await post("/api/chat", { text: t, file_ids: sent.map((f) => f.id) });
+      if (res && res.pending) {
+        // chuqur tahlil bir necha daqiqa olishi mumkin: javob fonda yoziladi, biz har 2.5 soniyada so'raymiz
+        for (let i = 0; i < 600; i++) {
+          await new Promise((ok) => setTimeout(ok, i === 0 ? 700 : 2500));
+          if (!alive.current) return;
+          let g = null;
+          try { g = await load(true); } catch { continue; }
+          setPending(null);
+          if (!g || !g.busy) break;
+        }
+      } else {
+        await load(true);
+      }
       if (alive.current) setPending(null);
     } catch (e) {
       if (!alive.current) return;
@@ -448,13 +464,13 @@ export default function Chat({ user, initialText }) {
               <Attachments files={pending.files} />
             </div>
           )}
-          {sending && (
+          {thinking && (
             <div className="chat-msg ai">
               <div className="chat-mark">AI</div>
               <div className="chat-thinking">
                 <span className="chat-dots"><i /><i /><i /></span>
                 <span>AI o'ylayapti…</span>
-                {waited >= 15 && <span className="muted small">ma'lumotlar tekshirilmoqda, 1–2 daqiqa cho'zilishi mumkin · {mmss(waited)}</span>}
+                {waited >= 15 && <span className="muted small">ma'lumotlar o'rganilmoqda — chuqur savolda bir necha daqiqa olishi mumkin · {mmss(waited)}</span>}
               </div>
             </div>
           )}
@@ -498,7 +514,7 @@ export default function Chat({ user, initialText }) {
               </div>
               <div className="row gap-s">
                 <span className="small muted chat-hint">Enter — yuborish · Shift+Enter — yangi qator</span>
-                <button type="button" className="btn primary" disabled={!canSend} onClick={send}>{sending ? "Kutilmoqda…" : "Yuborish"}</button>
+                <button type="button" className="btn primary" disabled={!canSend} onClick={send}>{thinking ? "Kutilmoqda…" : "Yuborish"}</button>
               </div>
             </div>
           </div>

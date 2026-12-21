@@ -191,7 +191,8 @@ def _scope_sql(user: dict):
     """Ruxsat: kim qaysi bo'lakni ko'ra oladi."""
     if user["role"] in ("boss", "admin"):
         # hamma bo'lim ma'lumoti; boshqalarning shaxsiy suhbati emas
-        return "(user_id IS NULL OR user_id=?)", [user["id"]]
+        # + bo'limlar ulagan manbalar (ref 'src…'); boshqalarning shaxsiy suhbati va chatga yuklagan fayllari emas
+        return "(user_id IS NULL OR user_id=? OR (kind='doc' AND ref LIKE 'src%'))", [user["id"]]
     return "((user_id=?) OR (user_id IS NULL AND (department=? OR department='')))", [user["id"], user["department"]]
 
 

@@ -382,6 +382,14 @@ def visible(user: dict):
     return db.q("SELECT * FROM sources WHERE owner_id=? ORDER BY id", (user["id"],))
 
 
+def readable(user: dict):
+    """AI qaysi manbalardan O'QIY oladi: xodim — faqat o'zi ulaganidan; rahbar — hamma bo'limlar ulaganidan
+    (rahbar ularni ro'yxatda ko'rmaydi va boshqara olmaydi, lekin yordamchisi ma'lumotni olib keladi)."""
+    if user["role"] in ("boss", "admin"):
+        return db.q("SELECT * FROM sources ORDER BY department, id")
+    return db.q("SELECT * FROM sources WHERE owner_id=? ORDER BY id", (user["id"],))
+
+
 def migrate_private():
     """Eski (bo'lim bo'yicha ko'rinadigan) xotira bo'laklarini egasiga shaxsiy qiladi."""
     for s in db.q("SELECT id, owner_id FROM sources"):
@@ -404,29 +412,47 @@ def public(src: dict) -> dict:
 # ---------- AI uchun: jadvallar ro'yxati va faqat-o'qish SQL ----------
 def allowed_tables(user: dict):
     out = {}
-    for s in visible(user):
+    owners = {u["id"]: u["name"] for u in db.q("SELECT id, name FROM users")}
+    for s in readable(user):
         if s["status"] not in ("ok", "syncing"):
             continue
         for t in db.jload(s["tables"], []):
             out[t["table"]] = {**t, "source": s["name"], "source_id": s["id"], "kind": s["kind"], "department": s["department"],
-                               "last_sync": t.get("synced") or s["last_sync"]}
+                               "owner": owners.get(s["owner_id"], ""), "last_sync": t.get("synced") or s["last_sync"]}
     return out
 
 
-def describe_data(user: dict, tables=None, query: str = ""):
-    """Jadvallar haqida. Kam bo'lsa — to'liq (ustun + namuna). Ko'p bo'lsa — avval katalog, keyin tables=[...] bilan tafsilot."""
+def describe_data(user: dict, tables=None, query: str = "", department: str = ""):
+    """Jadvallar haqida. Kam bo'lsa — to'liq (ustun + namuna). Ko'p bo'lsa — katalog yoki manbalar xulosasi; keyin toraytiriladi."""
     tabs = allowed_tables(user)
     if not tabs:
         return {"tables": [], "note": "Ulangan jadvalli manba yo'q."}
+    dep = (department or "").strip().lower()
+    if dep:
+        tabs = {n: t for n, t in tabs.items() if dep in (t["department"] or "").lower()}
+        if not tabs:
+            return {"tables": [], "note": f"«{department}» bo'limi hech qanday manba ulamagan."}
     q = (query or "").strip().lower()
     if q:
         tabs = {n: t for n, t in tabs.items() if q in f"{n} {t['label']} {t.get('tag', '')} {t.get('path', '')} {' '.join(t['columns'])}".lower()}
+        if not tabs:
+            return {"tables": [], "note": f"«{query}» bo'yicha jadval topilmadi. Boshqa kalit so'z bilan urinib ko'ring yoki katalogni so'rang."}
     want = [str(x) for x in (tables or []) if str(x) in tabs][:15]
+    if not want and len(tabs) > 150:
+        groups = {}
+        for t in tabs.values():
+            g = groups.setdefault(t["source_id"], {"manba": t["source"], "bolim": t["department"], "ulagan": t["owner"], "jadvallar": 0, "qatorlar": 0, "guruhlar": set()})
+            g["jadvallar"] += 1; g["qatorlar"] += t["rows"]
+            if t.get("tag"):
+                g["guruhlar"].add(t["tag"])
+        return {"sources": [{**g, "guruhlar": sorted(g["guruhlar"])[:40]} for g in groups.values()],
+                "note": f"Jami {len(tabs)} ta jadval — juda ko'p. describe_data(department='bo'lim nomi') yoki describe_data(query='kalit so'z') "
+                        "bilan toraytiring (masalan: sotuv, to'lov, qarz, lead, xodim, shartnoma)."}
     if not want and len(tabs) > 25:
         return {"catalog": [{"table": n, "nom": t["label"], "guruh": t.get("tag", ""), "bolim": t["department"], "qatorlar": t["rows"]}
                             for n, t in tabs.items()],
                 "note": f"{len(tabs)} ta jadval bor. Ustunlar va namunaviy qatorlar uchun keraklilarini describe_data(tables=[...]) bilan so'rang "
-                        "(bir martada 15 tagacha), yoki describe_data(query='kalit so'z') bilan toraytiring."}
+                        "(bir martada 15 tagacha), yoki query/department bilan toraytiring."}
     names = want or list(tabs)
     c = data_conn()
     out = []
@@ -437,7 +463,7 @@ def describe_data(user: dict, tables=None, query: str = ""):
                 sample = c.execute(f'SELECT * FROM "{name}" LIMIT 3').fetchall()
             except Exception:
                 sample = []
-            out.append({"table": name, "manba": t["source"], "varaq": t["label"], "bolim": t["department"],
+            out.append({"table": name, "manba": t["source"], "varaq": t["label"], "bolim": t["department"], "ulagan": t["owner"],
                         "qatorlar": t["rows"], "ustunlar": t["columns"], "namuna": [list(r) for r in sample],
                         "oxirgi_yangilanish": clock_fmt(t["last_sync"])})
     finally:
@@ -494,7 +520,7 @@ def sql_query(user: dict, sql: str, limit: int = 200):
 def refresh_stale(user: dict, max_age: int = 90, budget: float = 25.0):
     """AI savol berayotgan paytda jonli manbalarni (ERP, API, Sheets) yangilab oladi — javobdagi raqam shu daqiqaniki bo'lsin."""
     start = time.time()
-    for s in visible(user):
+    for s in readable(user):
         if s["kind"] not in ("api", "gsheet") or time.time() - start > budget:
             continue
         try:
