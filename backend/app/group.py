@@ -60,10 +60,24 @@ def summary(g: dict, me: dict) -> dict:
     last = db.one("SELECT m.*, u.name uname FROM group_msgs m LEFT JOIN users u ON u.id=m.user_id "
                   "WHERE m.group_id=? ORDER BY m.id DESC LIMIT 1", (g["id"],))
     return {"id": g["id"], "name": g["name"], "members_count": len(members(g["id"])),
+            "unread": unread(me, g["id"]),
             "last_id": last["id"] if last else 0,
             "last_name": ("Siz" if last and last["user_id"] == me["id"] else (last["uname"] or "AI")) if last else "",
             "last_text": (last["content"] or "Fayl yuborildi").replace("**", "")[:160] if last else "",
             "last_at": clock.fmt_local(last["created_at"]) if last else ""}
+
+
+def unread(me: dict, gid: int) -> int:
+    """Shu guruhda men hali ko'rmagan, boshqalar (yoki AI) yozgan xabarlar soni."""
+    seen = db.seen_get(me["id"], f"g{gid}")
+    if seen is None:                       # birinchi marta: eski xabarlar «yangi» bo'lib chiqmasin
+        seen = (db.one("SELECT MAX(id) m FROM group_msgs WHERE group_id=?", (gid,)) or {}).get("m") or 0
+        db.seen_set(me["id"], f"g{gid}", seen)
+    return db.one("SELECT COUNT(*) n FROM group_msgs WHERE group_id=? AND id>? AND (user_id IS NULL OR user_id<>?)", (gid, seen, me["id"]))["n"]
+
+
+def mark_read(me: dict, gid: int):
+    db.seen_set(me["id"], f"g{gid}", (db.one("SELECT MAX(id) m FROM group_msgs WHERE group_id=?", (gid,)) or {}).get("m") or 0)
 
 
 def my_groups(me: dict):
@@ -101,6 +115,7 @@ def state(me: dict, gid: int) -> dict:
     msgs = []
     if mem:
         msgs = [view(m, me) for m in db.q("SELECT * FROM group_msgs WHERE group_id=? ORDER BY id DESC LIMIT 200", (gid,))[::-1]]
+        mark_read(me, gid)                 # guruh ochilgan — o'qildi
     return {"group": {"id": g["id"], "name": g["name"]} if mem else None, "member": mem, "can_manage": me["role"] == "boss",
             "members": members(gid) if mem else [], "candidates": tasks.heads() if me["role"] == "boss" else [], "messages": msgs,
             "ai_busy": mem and ai_busy(gid)}

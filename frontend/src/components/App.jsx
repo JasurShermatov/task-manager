@@ -65,6 +65,8 @@ export default function App() {
   const [account, setAccount] = useState(false);
 
   const go = useCallback((name, params = {}) => setView({ name, params }), []);
+  const [pollNow, setPollNow] = useState(0);
+  useEffect(() => { setPollNow((x) => x + 1); }, [view.name]);     // bo'lim almashganda belgilar darhol yangilanadi
 
   const enter = useCallback((u, comp) => {
     setUser(u);
@@ -89,22 +91,33 @@ export default function App() {
     let stop = false;
     const tick = async () => { try { const r = await get("/api/poll"); if (!stop) setBadge(r); } catch {} };
     tick();
-    const t = setInterval(tick, 8000);
+    const t = setInterval(tick, 5000);
     return () => { stop = true; clearInterval(t); };
-  }, [user]);
+  }, [user, pollNow]);
 
   async function logout() {
     try { await post("/api/logout"); } catch {}
     setToken(""); setUser(null);
   }
 
+  const titleN = user ? (view.name === "chat" ? 0 : badge.chat_unread || 0) + (view.name === "group" ? 0 : badge.groups_unread || 0) : 0;
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const base = document.title.replace(/^\(\d+\)\s*/, "") || "TXT Vazifa";
+    document.title = titleN > 0 ? `(${titleN}) ${base}` : base;
+  }, [titleN]);
+
   if (!ready) return <div className="login-wrap"><Spinner /></div>;
   if (!user) return <Login onLogin={async (u) => { let c = ""; try { c = (await get("/api/me")).company; } catch {} enter(u, c); }} />;
 
-  const count = (name) => (name === "tasks" || name === "home" ? (name === "tasks" ? badge.open : 0) : name === "dashboard" ? badge.alerts : 0);
-  let seen = 0;
-  try { seen = Number(window.localStorage.getItem("tm_group_seen") || 0); } catch {}
-  const groupUnread = view.name !== "group" && (badge.group_last_id || 0) > seen;
+  // qizil belgilar: har bo'limda nechta yangi narsa borligi (ochiq turgan bo'limning o'zida ko'rsatilmaydi)
+  const count = (name) => {
+    if (name === "tasks") return badge.open || 0;
+    if (name === "dashboard") return badge.alerts || 0;
+    if (name === "chat") return view.name === "chat" ? 0 : badge.chat_unread || 0;
+    if (name === "group") return view.name === "group" ? 0 : badge.groups_unread || 0;
+    return 0;
+  };
   const navItems = NAV[user.role].filter(([name]) => name !== "group" || user.role === "boss" || badge.group_member);
   let body = null;
   if (view.name === "chat") body = <Chat key={view.params.text || "chat"} user={user} initialText={view.params.text} />;
@@ -126,7 +139,7 @@ export default function App() {
           <button key={name} className={`nav ${view.name === name ? "active" : ""}`} onClick={() => go(name)}>
             {label}
             {count(name) > 0 && <span className="count">{count(name)}</span>}
-            {name === "group" && groupUnread && <span className="count" title="Yangi xabar">•</span>}
+
           </button>
         ))}
         <div className="side-foot">

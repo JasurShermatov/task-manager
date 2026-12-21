@@ -418,6 +418,8 @@ def _is_busy(uid: int) -> bool:
 def chat_get(c):
     busy = _is_busy(c["user"]["id"])     # avval holat (kerak bo'lsa «uzilib qoldi» xabarini yozadi), keyin xabarlar
     rows = db.q("SELECT * FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT 200", (c["user"]["id"],))[::-1]
+    if rows:
+        db.seen_set(c["user"]["id"], "chat", rows[-1]["id"])     # chat ochiq — o'qildi
     return {"messages": [agent.msg_view(m) for m in rows], "busy": busy}
 
 
@@ -634,8 +636,15 @@ def poll(c):
     u = c["user"]
     out = {"last_message_id": (db.one("SELECT MAX(id) m FROM messages WHERE user_id=? AND archived=0", (u["id"],)) or {}).get("m") or 0}
     if u["role"] != "admin":
-        out["group_member"] = u["role"] == "boss" or bool(group.my_groups(u))
+        gs = group.my_groups(u)
+        out["group_member"] = u["role"] == "boss" or bool(gs)
         out["group_last_id"] = group.last_id_for(u)
+        out["groups_unread"] = sum(g["unread"] for g in gs)
+        # AI chatidagi o'qilmagan xabarlar: vazifa natijasi, rahbar xabari, savol, hisobot, javob
+        seen = db.seen_get(u["id"], "chat")
+        if seen is None:
+            seen = out["last_message_id"]; db.seen_set(u["id"], "chat", seen)
+        out["chat_unread"] = db.one("SELECT COUNT(*) n FROM messages WHERE user_id=? AND archived=0 AND role='assistant' AND id>?", (u["id"], seen))["n"]
     if u["role"] == "head":
         out["open"] = db.one("SELECT COUNT(*) n FROM tasks WHERE assignee_id=? AND status IN ('open','overdue','incomplete')", (u["id"],))["n"]
     else:

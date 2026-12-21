@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS task_answers(
 CREATE TABLE IF NOT EXISTS task_events(
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, user_id INTEGER, event TEXT NOT NULL,
   detail TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS seen(
+  user_id INTEGER NOT NULL, key TEXT NOT NULL, last_id INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, key));
 CREATE TABLE IF NOT EXISTS task_notes(
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role TEXT NOT NULL,
   text TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -135,3 +137,15 @@ def jload(s, default=None):
         return json.loads(s) if s else default
     except Exception:
         return default
+
+
+# ---------- o'qilgan/o'qilmagan (bildirishnoma belgilari) ----------
+def seen_get(user_id: int, key: str):
+    """-> oxirgi o'qilgan id; hali yozuv bo'lmasa None."""
+    r = one("SELECT last_id FROM seen WHERE user_id=? AND key=?", (user_id, key))
+    return r["last_id"] if r else None
+
+
+def seen_set(user_id: int, key: str, last_id: int):
+    run("INSERT INTO seen(user_id,key,last_id) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET last_id=MAX(last_id, excluded.last_id)",
+        (user_id, key, int(last_id or 0)))

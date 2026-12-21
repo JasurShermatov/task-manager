@@ -88,3 +88,6 @@
   .grp-row-meta { display: none; }
   .grp-row-actions { padding: 0 10px 10px 62px; }
 }
+
+.grp-row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.grp-unread { position: static; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--red); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }

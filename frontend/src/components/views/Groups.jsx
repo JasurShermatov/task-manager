@@ -80,7 +80,10 @@ export default function Groups({ user }) {
                     {g.last_text ? `${g.last_name}: ${g.last_text}` : `${g.members_count} a'zo, hali xabar yo'q`}
                   </span>
                 </span>
-                <span className="grp-row-meta">{g.last_at || `${g.members_count} a'zo`}</span>
+                <span className="grp-row-meta">
+                  {g.last_at || `${g.members_count} a'zo`}
+                  {g.unread > 0 && openId !== g.id && <span className="count grp-unread" title="Yangi xabarlar">{g.unread}</span>}
+                </span>
               </button>
               {isBoss && (
                 <span className="grp-row-actions">
