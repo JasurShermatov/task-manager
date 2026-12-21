@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS task_answers(
 CREATE TABLE IF NOT EXISTS task_events(
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, user_id INTEGER, event TEXT NOT NULL,
   detail TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS task_notes(
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role TEXT NOT NULL,
+  text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_task_notes ON task_notes(task_id, id);
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
   meta TEXT DEFAULT '{}', archived INTEGER DEFAULT 0, created_at TEXT NOT NULL);

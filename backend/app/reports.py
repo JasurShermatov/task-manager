@@ -11,8 +11,8 @@ def daily_data() -> dict:
     for h in tasks.heads():
         given = db.q("SELECT * FROM tasks WHERE assignee_id=? AND created_at>=? AND created_at<? AND status<>'cancelled' ORDER BY id", (h["id"], a, b))
         answered = db.q("SELECT * FROM tasks WHERE assignee_id=? AND answered_at>=? AND answered_at<? AND status<>'cancelled' ORDER BY id", (h["id"], a, b))
-        debt = db.q("SELECT * FROM tasks WHERE assignee_id=? AND status IN ('overdue','incomplete') ORDER BY deadline_at", (h["id"],))
-        waiting = db.q("SELECT * FROM tasks WHERE assignee_id=? AND status='open' ORDER BY deadline_at", (h["id"],))
+        debt = db.q("SELECT * FROM tasks WHERE assignee_id=? AND status='overdue' ORDER BY deadline_at", (h["id"],))               # qizil
+        waiting = db.q("SELECT * FROM tasks WHERE assignee_id=? AND status IN ('open','incomplete') ORDER BY deadline_at", (h["id"],))  # sariq
         if not (given or answered or debt or waiting):
             continue
         heads.append({"name": h["name"], "department": h["department"], "given": given, "answered": answered,
@@ -20,49 +20,60 @@ def daily_data() -> dict:
     return {"date": clock.local_now().strftime("%d.%m.%Y"), "heads": heads}
 
 
+def chart(d: dict) -> dict:
+    """Hisobot ostidagi grafik uchun: har bo'lim boshlig'i bo'yicha shu oyning uch guruhi."""
+    rows = [{"name": h["name"], "department": h["department"], "done": h["month"]["finished"], "progress": h["month"]["in_progress"],
+             "failed": h["month"]["failed"], "pct": h["month"]["pct_done"], "closed": h["month"]["closed"]} for h in d["heads"]]
+    return {"title": "Shu oy: vazifalar bo'lim boshliqlari kesimida", "rows": rows}
+
+
 def _md(d: dict) -> str:
     hs = d["heads"]
     tot_given = sum(len(h["given"]) for h in hs)
-    tot_ans = sum(len(h["answered"]) for h in hs)
     tot_ok = sum(1 for h in hs for t in h["answered"] if t["status"] in ("done", "late"))
-    tot_debt = sum(len(h["debt"]) for h in hs)
-    tot_wait = sum(len(h["waiting"]) for h in hs)
+    tot_red = sum(len(h["debt"]) for h in hs)
+    tot_yel = sum(len(h["waiting"]) for h in hs)
     out = [f"## Kunlik hisobot — {d['date']}", "",
-           f"Bugun **{tot_given}** ta vazifa berildi, **{tot_ans}** ta javob keldi (shundan {tot_ok} tasi qabul qilindi). "
-           f"Hozir **{tot_debt}** ta vazifa bajarilmagan, **{tot_wait}** tasi muddatini kutmoqda."]
+           f"Bugun **{tot_given}** ta vazifa berildi. 🟢 Bugun bajarildi: **{tot_ok}** · 🟡 Jarayonda: **{tot_yel}** · 🔴 Bajarilmadi: **{tot_red}**."]
     if not hs:
         out.append("\nBugun vazifalar bo'yicha harakat bo'lmadi.")
         return "\n".join(out)
-    out += ["", "| Bo'lim boshlig'i | Bo'lim | Bugun berildi | Javob keldi | Bajarilmagan | Kutilmoqda | Oy bo'yicha |",
+    out += ["", "| Bo'lim boshlig'i | Bo'lim | Bugun berildi | 🟢 Bugun bajardi | 🟡 Jarayonda | 🔴 Bajarilmadi | Oy bo'yicha bajarilish |",
             "|---|---|---|---|---|---|---|"]
     for h in hs:
-        out.append(f"| {h['name']} | {h['department']} | {len(h['given'])} | {len(h['answered'])} | {len(h['debt'])} | "
-                   f"{len(h['waiting'])} | {h['month']['pct_done']}% ({h['month']['given']} tadan) |")
+        ok = sum(1 for t in h["answered"] if t["status"] in ("done", "late"))
+        m = h["month"]
+        out.append(f"| {h['name']} | {h['department']} | {len(h['given'])} | {ok} | {len(h['waiting'])} | {len(h['debt'])} | "
+                   + (f"{m['pct_done']}% ({m['closed']} ta yopilgandan)" if m["closed"] else "hali yopilgan vazifa yo'q") + " |")
     debt = [(h, t) for h in hs for t in h["debt"]]
     if debt:
-        out += ["", "### Bajarilmagan vazifalar"]
+        out += ["", "### 🔴 Bajarilmadi"]
         for h, t in debt:
-            why = "javob bermadi" if t["status"] == "overdue" else f"to'liq emas — {t['ai_comment'] or ''}"
-            out.append(f"- 🔴 **{h['name']}** ({h['department']}): «{t['title']}» — {why}; muddat {clock.fmt_local(t['deadline_at'])}"
-                       if t["status"] == "overdue" else
-                       f"- 🟡 **{h['name']}** ({h['department']}): «{t['title']}» — {why}")
+            why = "javob to'liq emas — " + (t["ai_comment"] or "") if t["answer_text"] else "javob yo'q"
+            out.append(f"- **{h['name']}** ({h['department']}): «{t['title']}» — {why}; muddat {clock.fmt_local(t['deadline_at'])} da tugagan")
+    wait = [(h, t) for h in hs for t in h["waiting"]]
+    if wait:
+        out += ["", "### 🟡 Jarayonda"]
+        for h, t in wait:
+            if tasks.awaiting_boss(t["id"]):
+                st = "**sizning javobingiz kutilmoqda** (xodim aniqlashtiruvchi savol bergan)"
+            elif t["status"] == "incomplete":
+                st = "javob to'liq emas — " + (t["ai_comment"] or "")
+            else:
+                st = "javob kutilmoqda"
+            out.append(f"- **{h['name']}**: «{t['title']}» — {st}; muddat {clock.fmt_local(t['deadline_at'])}")
     ans = [(h, t) for h in hs for t in h["answered"] if t["status"] in ("done", "late")]
     if ans:
-        out += ["", "### Bugun kelgan javoblar"]
+        out += ["", "### 🟢 Bugun bajarildi"]
         for h, t in ans:
             txt = (t["answer_text"] or "").strip().replace("\n", " ")
             late = " (kechikib)" if t["status"] == "late" else ""
-            out.append(f"- 🟢 **{h['name']}**: «{t['title']}»{late} — {txt[:220]}{'…' if len(txt) > 220 else ''}")
-    wait = [(h, t) for h in hs for t in h["waiting"]]
-    if wait:
-        out += ["", "### Muddati kutilayotganlar"]
-        for h, t in wait:
-            out.append(f"- **{h['name']}**: «{t['title']}» — muddat {clock.fmt_local(t['deadline_at'])}")
+            out.append(f"- **{h['name']}**: «{t['title']}»{late} — {txt[:220]}{'…' if len(txt) > 220 else ''}")
     return "\n".join(out)
 
 
-def build(boss: dict) -> str:
-    d = daily_data()
+def build(boss: dict, d: dict = None) -> str:
+    d = d or daily_data()
     text = _md(d)
     if not d["heads"]:
         return text
@@ -80,7 +91,8 @@ def build(boss: dict) -> str:
 
 
 def send(boss: dict) -> int:
-    return tasks.notify(boss["id"], build(boss), kind="report")
+    d = daily_data()
+    return tasks.notify(boss["id"], build(boss, d), kind="report", extra={"chart": chart(d)} if d["heads"] else None)
 
 
 def tick():

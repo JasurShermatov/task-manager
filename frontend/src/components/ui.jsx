@@ -84,7 +84,7 @@ export function StatBar({ s }) {
   const seg = (n, cls) => (n ? <i className={cls} style={{ width: `${(100 * n) / total}%` }} title={`${n}`} /> : null);
   return (
     <div className="bar">
-      {seg(s.done, "green")}{seg(s.late, "late")}{seg(s.incomplete, "yellow")}{seg(s.overdue, "red")}{seg(s.open, "wait")}
+      {seg((s.done || 0) + (s.late || 0), "green")}{seg((s.open || 0) + (s.incomplete || 0), "yellow")}{seg(s.overdue, "red")}
     </div>
   );
 }
@@ -92,12 +92,46 @@ export function StatBar({ s }) {
 export function StatLegend({ s }) {
   return (
     <div className="row wrap small muted" style={{ gap: 12 }}>
-      <span><span className="dot green" /> Bajarildi {s.done}</span>
-      <span><span className="dot" style={{ background: "#86efac" }} /> Kechikib {s.late}</span>
-      <span><span className="dot yellow" /> To'liq emas {s.incomplete}</span>
-      <span><span className="dot red" /> Javobsiz {s.overdue}</span>
-      <span><span className="dot" /> Kutilmoqda {s.open}</span>
+      <span><span className="dot green" /> Bajarildi {(s.done || 0) + (s.late || 0)}{s.late ? ` (${s.late} tasi kechikib)` : ""}</span>
+      <span><span className="dot yellow" /> Jarayonda {(s.open || 0) + (s.incomplete || 0)}</span>
+      <span><span className="dot red" /> Bajarilmadi {s.overdue || 0}</span>
     </div>
+  );
+}
+
+/* ---------- hisobot grafigi: har bo'lim boshlig'i bo'yicha uch guruh ---------- */
+export function ReportChart({ chart }) {
+  const rows = (chart && chart.rows) || [];
+  if (!rows.length) return null;
+  const max = Math.max(...rows.map((r) => r.done + r.progress + r.failed), 1);
+  const seg = (n, cls, label) => (n ? <i className={cls} style={{ flexGrow: n }} title={`${label}: ${n}`} /> : null);
+  return (
+    <figure className="rep-chart">
+      <figcaption>{chart.title}</figcaption>
+      <div className="rep-legend">
+        <span><span className="dot green" /> Bajarildi</span>
+        <span><span className="dot yellow" /> Jarayonda</span>
+        <span><span className="dot red" /> Bajarilmadi</span>
+      </div>
+      {rows.map((r) => {
+        const total = r.done + r.progress + r.failed;
+        return (
+          <div key={r.name} className="rep-row">
+            <div className="rep-name"><b>{r.name}</b><span>{r.department}</span></div>
+            <div className="rep-track">
+              <div className="rep-bar" style={{ width: `${Math.max((100 * total) / max, total ? 6 : 0)}%` }}>
+                {seg(r.done, "green", "Bajarildi")}{seg(r.progress, "yellow", "Jarayonda")}{seg(r.failed, "red", "Bajarilmadi")}
+              </div>
+            </div>
+            <div className="rep-nums num">
+              <span title="Bajarildi">{r.done}</span> · <span title="Jarayonda">{r.progress}</span> · <span title="Bajarilmadi">{r.failed}</span>
+              <b>{r.closed ? `${r.pct}%` : "—"}</b>
+            </div>
+          </div>
+        );
+      })}
+      <div className="rep-foot">Sonlar: bajarildi · jarayonda · bajarilmadi. Foiz — yopilgan vazifalardan (jarayondagilar hisobga kirmaydi).</div>
+    </figure>
   );
 }
 
@@ -132,6 +166,18 @@ export function TaskCard({ task, showAssignee = true, tint = false, children }) 
       )}
       {t.ai_comment && (
         <div className={`small mt ${t.ai_complete === 0 ? "t-yellow" : "muted"}`}>AI bahosi: {t.ai_comment}</div>
+      )}
+      {t.notes && t.notes.length > 0 && (
+        <div className="mt task-notes">
+          <div className="label">Aniqlashtirish</div>
+          {t.notes.map((n) => (
+            <div key={n.id} className={`task-note ${n.role}`}>
+              <b>{n.role === "boss" ? "Rahbar" : n.name}</b> <span className="muted small">{n.at}</span>
+              <div style={{ whiteSpace: "pre-wrap" }}>{n.text}</div>
+            </div>
+          ))}
+          {t.asking && <div className="small t-yellow">Rahbar javobi kutilmoqda — shu vaqtda muddat nazorati to'xtab turadi.</div>}
+        </div>
       )}
       {t.boss_comment && <div className="small mt">Rahbar izohi: {t.boss_comment}</div>}
       {children && <div className="mt">{children}</div>}

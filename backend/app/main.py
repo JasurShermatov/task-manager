@@ -526,7 +526,7 @@ def dashboard(c):
     period = c["query"].get("period", "month")
     tasks.mark_overdue()
     alerts = [tasks.view(t) for t in db.q(
-        "SELECT * FROM tasks WHERE status IN ('overdue','incomplete') ORDER BY deadline_at DESC LIMIT 100")]
+        "SELECT * FROM tasks WHERE status='overdue' OR (status='incomplete') ORDER BY deadline_at DESC LIMIT 100")]
     heads = []
     for s in tasks.all_stats(period):
         cur = [tasks.view(t) for t in db.q(
@@ -534,8 +534,8 @@ def dashboard(c):
         heads.append({**s, "recent": cur})
     feed = [tasks.view(t) for t in db.q("SELECT * FROM tasks WHERE status IN ('done','late') ORDER BY answered_at DESC LIMIT 30")]
     waiting = [tasks.view(t) for t in db.q("SELECT * FROM tasks WHERE status='open' ORDER BY deadline_at LIMIT 100")]
-    tot = {k: sum(h[k] for h in heads) for k in ("given", "done", "late", "incomplete", "overdue", "open", "failed")}
-    tot["pct_done"] = round(100 * (tot["done"] + tot["late"]) / tot["given"]) if tot["given"] else 0
+    tot = {k: sum(h[k] for h in heads) for k in ("given", "done", "late", "incomplete", "overdue", "open", "failed", "finished", "in_progress", "closed")}
+    tot["pct_done"] = round(100 * tot["finished"] / tot["closed"]) if tot["closed"] else 0
     return {"heads": heads, "alerts": alerts, "feed": feed, "waiting": waiting, "total": tot,
             "period": clock.period_range(period)[2]}
 

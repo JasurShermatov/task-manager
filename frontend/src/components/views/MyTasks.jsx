@@ -48,7 +48,9 @@ function AnswerForm({ task, st, patch, onSent }) {
     try {
       const r = await post(`/api/tasks/${task.id}/answer`, { text, file_ids: st.files.map((f) => f.id) });
       const t = r.task;
-      if (t.status === "incomplete") {
+      if (t.asking) {
+        patch({ ...EMPTY, result: { color: "yellow", text: "Bu savol sifatida rahbarga yuborildi. Javobi kelguncha vazifa jarayonda turadi, muddat nazorati to'xtaydi." } });
+      } else if (t.status === "incomplete") {
         const why = String(t.ai_comment || "so'ralgan narsa to'liq berilmagan").replace(/[.\s]+$/, "");
         patch({ busy: "", files: [], drafted: false, result: { color: "yellow", text: `AI: javob to'liq emas — ${why}. To'ldirib qayta yuboring.` } });
       } else {
@@ -66,7 +68,7 @@ function AnswerForm({ task, st, patch, onSent }) {
     <div className="head-form">
       <textarea
         className="textarea"
-        placeholder="Javobingizni yozing…"
+        placeholder="Javobingizni yozing… Vazifa tushunarsiz bo'lsa — savolingizni yozing, rahbarga boradi"
         value={st.text}
         disabled={busy === "send"}
         onChange={(e) => patch({ text: e.target.value })}

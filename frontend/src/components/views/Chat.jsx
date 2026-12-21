@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, api, uploadFiles, fileUrl } from "@/lib/api";
-import { Md, TaskCard, Files, Modal, Spinner, Empty, Pill } from "@/components/ui";
+import { ReportChart, Md, TaskCard, Files, Modal, Spinner, Empty, Pill } from "@/components/ui";
 
 const SUGGEST = {
   boss: [
@@ -382,6 +382,7 @@ export default function Chat({ user, initialText }) {
                 <span className="chat-time nowrap" style={{ marginTop: 0 }}>{m.at}</span>
               </div>
               <Md text={m.content} />
+              <ReportChart chart={m.chart} />
             </div>
           </div>
         </div>

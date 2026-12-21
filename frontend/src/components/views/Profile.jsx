@@ -6,9 +6,9 @@ const MONTHS = ["Yan", "Fev", "Mar", "Apr", "May", "Iyn", "Iyl", "Avg", "Sen", "
 const MONTHS_FULL = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"];
 const FILTERS = [
   ["all", "Hammasi", () => true],
-  ["failed", "Bajarilmagan", (t) => t.status === "overdue" || t.status === "incomplete"],
-  ["finished", "Bajarilgan", (t) => t.status === "done" || t.status === "late"],
-  ["open", "Kutilmoqda", (t) => t.status === "open"],
+  ["finished", "Bajarildi", (t) => t.status === "done" || t.status === "late"],
+  ["open", "Jarayonda", (t) => t.status === "open" || t.status === "incomplete"],
+  ["failed", "Bajarilmadi", (t) => t.status === "overdue"],
 ];
 
 function monthShort(key) {
@@ -38,13 +38,12 @@ function MonthChart({ months, selected, onSelect }) {
             onClick={() => onSelect(m.month)}
             title={`${monthFull(m.month)}: ${given} berildi, ${ok} bajarildi, ${m.failed || 0} bajarilmadi`}
           >
-            <span className="prof-col-top num">{given ? `${m.pct_done}%` : "—"}</span>
+            <span className="prof-col-top num">{m.closed ? `${m.pct_done}%` : "—"}</span>
             <span className="prof-col-track">
               <span className="prof-col-bar" style={{ height: `${h}%` }}>
                 {/* pastdan tepaga: yashil, sariq, qizil, kulrang */}
-                {m.open ? <i className="wait" style={{ height: part(m.open) }} /> : null}
                 {m.overdue ? <i className="red" style={{ height: part(m.overdue) }} /> : null}
-                {m.incomplete ? <i className="yellow" style={{ height: part(m.incomplete) }} /> : null}
+                {m.in_progress ? <i className="yellow" style={{ height: part(m.in_progress) }} /> : null}
                 {ok ? <i className="green" style={{ height: part(ok) }} /> : null}
               </span>
             </span>
@@ -101,7 +100,7 @@ export default function Profile({ user, userId, go }) {
           </div>
         </div>
         <div className="prof-score">
-          <b className="num">{s.given ? `${s.pct_done}%` : "—"}</b>
+          <b className="num">{s.closed ? `${s.pct_done}%` : "—"}</b>
           <span className="small muted">{periodLabel} · bajarilish</span>
         </div>
       </div>
@@ -119,11 +118,11 @@ export default function Profile({ user, userId, go }) {
       {/* Tanlangan oy raqamlari */}
       <div className="grid c3 keep2 prof-stats mt">
         <div className="card stat"><b>{s.given || 0}</b><span>Berildi</span></div>
-        <div className="card stat"><b className={s.done ? "t-green" : ""}>{s.done || 0}</b><span>Bajarildi (o'z vaqtida)</span></div>
-        <div className="card stat"><b>{s.late || 0}</b><span>Kechikib bajarildi</span></div>
-        <div className="card stat"><b className={s.incomplete ? "t-yellow" : ""}>{s.incomplete || 0}</b><span>To'liq emas</span></div>
-        <div className="card stat"><b className={s.overdue ? "t-red" : ""}>{s.overdue || 0}</b><span>Javobsiz</span></div>
-        <div className="card stat"><b>{s.given ? `${s.pct_done}%` : "—"}</b><span>Bajarilish foizi</span></div>
+        <div className="card stat"><b className={s.finished ? "t-green" : ""}>{s.finished || 0}</b><span>Bajarildi{s.late ? ` (${s.late} tasi kechikib)` : ""}</span></div>
+        <div className="card stat"><b className={s.in_progress ? "t-yellow" : ""}>{s.in_progress || 0}</b><span>Jarayonda</span></div>
+        <div className="card stat"><b className={s.failed ? "t-red" : ""}>{s.failed || 0}</b><span>Bajarilmadi</span></div>
+        <div className="card stat"><b>{s.incomplete || 0}</b><span>Shundan javobi to'liq emas</span></div>
+        <div className="card stat"><b>{s.closed ? `${s.pct_done}%` : "—"}</b><span>Bajarilish foizi (yopilganlardan)</span></div>
       </div>
 
       <div className="card mt col">
@@ -131,7 +130,7 @@ export default function Profile({ user, userId, go }) {
         <StatLegend s={s} />
         <div className={s.failed > 0 ? "prof-summary t-red" : "prof-summary"}>
           {s.given
-            ? `${periodLabel}: ${s.given} ta vazifadan ${s.failed || 0} tasi bajarilmadi.`
+            ? `${periodLabel}: ${s.given} ta vazifadan ${s.finished || 0} tasi bajarildi, ${s.in_progress || 0} tasi jarayonda, ${s.failed || 0} tasi bajarilmadi.`
             : `${periodLabel}: vazifa berilmagan.`}
         </div>
       </div>

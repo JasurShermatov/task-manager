@@ -77,7 +77,7 @@ function HeadCard({ h, go }) {
       <StatBar s={h} />
       <div className="row between wrap small">
         <span className="muted">
-          {h.given} berildi · {finished} bajarildi ·{" "}
+          {h.given} berildi · {finished} bajarildi · {h.in_progress || 0} jarayonda ·{" "}
           <span className={h.failed > 0 ? "t-red boss-strong" : ""}>{h.failed} bajarilmadi</span>
         </span>
         {h.recent && h.recent.length > 0 && (
@@ -145,7 +145,7 @@ export default function BossDashboard({ user, go }) {
           <b className={tot.failed > 0 ? "t-red" : ""}>{tot.failed || 0}</b>
           <span>Bajarilmadi</span>
         </div>
-        <div className="card stat"><b>{tot.open || 0}</b><span>Kutilmoqda</span></div>
+        <div className="card stat"><b className={tot.in_progress > 0 ? "t-yellow" : ""}>{tot.in_progress || 0}</b><span>Jarayonda</span></div>
       </div>
 
       {/* 2. Diqqat talab qiladi */}
@@ -191,12 +191,12 @@ export default function BossDashboard({ user, go }) {
       <div className="grid c2 mt-l">
         <div>
           <div className="row between mb">
-            <div className="h2">Kutilmoqda</div>
+            <div className="h2">Jarayonda</div>
             <div className="small muted">{waiting.length} ta</div>
           </div>
           <div className="card pad-0">
             {waiting.length === 0 ? (
-              <Empty>Kutilayotgan vazifa yo'q</Empty>
+              <Empty>Jarayondagi vazifa yo'q</Empty>
             ) : (
               waiting.map((t) => (
                 <div key={t.id} className="boss-line" onClick={() => setOpen(t)}>

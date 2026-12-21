@@ -145,3 +145,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .grid.c2, .grid.c3, .grid.c4 { grid-template-columns: 1fr; }
   .grid.c4.keep2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* vazifa bo'yicha aniqlashtirish yozishmasi */
+.task-notes { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.task-note { padding: 8px 12px; border-radius: 10px; background: var(--surface-2); max-width: 640px; }
+.task-note.boss { background: var(--surface); border: 1px solid var(--line); align-self: flex-start; }

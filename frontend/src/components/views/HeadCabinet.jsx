@@ -146,8 +146,8 @@ export default function HeadCabinet({ user, go }) {
               {!stats ? <Spinner /> : (
                 <>
                   <div className="cab-score">
-                    <b>{stats.pct_done}%</b>
-                    <span>{stats.given} ta vazifadan {stats.done + stats.late} tasi bajarildi{stats.failed ? `, ${stats.failed} tasi bajarilmadi` : ""}</span>
+                    <b>{stats.closed ? `${stats.pct_done}%` : "—"}</b>
+                    <span>{stats.given} ta vazifadan {stats.done + stats.late} tasi bajarildi{stats.in_progress ? `, ${stats.in_progress} tasi jarayonda` : ""}{stats.failed ? `, ${stats.failed} tasi bajarilmadi` : ""}</span>
                   </div>
                   <StatBar s={stats} />
                   <div className="mt"><StatLegend s={stats} /></div>

@@ -20,7 +20,30 @@ def _tools(user: dict):
                 "deadline_at": {"type": "string", "description": "Aniq muddat, mahalliy vaqt 'YYYY-MM-DD HH:MM' (rahbar aytgan bo'lsa)"},
                 "until_end_of_day": {"type": "boolean", "description": "true — bugungi ish kuni oxirigacha"}},
                 "required": ["assignee_id", "title", "description"]}})
+        t.append({
+            "name": "send_message",
+            "description": "Bo'lim boshlig'iga ODDIY XABAR yetkazadi — bu vazifa EMAS: muddat yo'q, bajarilish foiziga kirmaydi. "
+                           "Salom, rahmat, tabrik, eslatma, ma'lumot («majlis 15:00 da») yoki xodimning savoliga javob uchun. "
+                           "Xabar ochiq vazifa bo'yicha savolga javob bo'lsa — task_id ni ko'rsat.",
+            "input_schema": {"type": "object", "properties": {
+                "recipient_id": {"type": "integer", "description": "Bo'lim boshlig'i id'si (ro'yxatdan)"},
+                "text": {"type": "string", "description": "Rahbar so'zlari bilan xabar"},
+                "task_id": {"type": "integer", "description": "Xabar shu vazifa bo'yicha aniqlashtirish/javob bo'lsa"}},
+                "required": ["recipient_id", "text"]}})
+        t.append({
+            "name": "set_report_time",
+            "description": "Kunlik hisobot rahbarga har kuni keladigan vaqtni o'zgartiradi (rahbar so'rasa).",
+            "input_schema": {"type": "object", "properties": {
+                "time": {"type": "string", "description": "Mahalliy vaqt HH:MM, masalan 21:30"}}, "required": ["time"]}})
     if user["role"] == "head":
+        t.append({
+            "name": "message_boss",
+            "description": "Rahbarga xabar yoki savol yuboradi. Ochiq vazifa tushunarsiz bo'lsa va foydalanuvchi aniqlashtirmoqchi bo'lsa — "
+                           "task_id bilan (vazifa «jarayonda» qoladi, javob sifatida baholanmaydi). Vazifaga bog'liq bo'lmagan javob/xabar — task_id'siz.",
+            "input_schema": {"type": "object", "properties": {
+                "text": {"type": "string", "description": "Foydalanuvchi so'zlari bilan xabar yoki savol"},
+                "task_id": {"type": "integer", "description": "Savol shu ochiq vazifa bo'yicha bo'lsa"}},
+                "required": ["text"]}})
         t.append({
             "name": "submit_answer",
             "description": "Bo'lim boshlig'ining javobini (shu xabardagi fayllari bilan) rahbar bergan vazifaga topshiradi. "
@@ -31,7 +54,8 @@ def _tools(user: dict):
                 "required": ["task_id", "text"]}})
     t += [
         {"name": "task_stats",
-         "description": "Vazifalar statistikasi: nechta berildi, bajarildi, kechikdi, to'liq emas, javobsiz. "
+         "description": "Vazifalar statistikasi uch guruhda: finished (bajarildi), in_progress (jarayonda), failed (bajarilmadi). "
+                        "pct_done — natijasi ma'lum vazifalardan (bajarildi + bajarilmadi) hisoblanadi; jarayondagilar foizni tushirmaydi. "
                         "Bo'lim boshlig'i faqat o'zinikini oladi.",
          "input_schema": {"type": "object", "properties": {
              "period": {"type": "string", "description": "today | week | month | all | YYYY-MM"},
@@ -39,7 +63,7 @@ def _tools(user: dict):
         {"name": "list_tasks",
          "description": "Vazifalar ro'yxati (matni, holati, javobi, AI bahosi bilan).",
          "input_schema": {"type": "object", "properties": {
-             "status": {"type": "string", "description": "open | overdue | incomplete | done | late | failed | finished"},
+             "status": {"type": "string", "description": "open | overdue | incomplete | done | late | failed (bajarilmadi) | in_progress (jarayonda) | finished (bajarildi)"},
              "assignee_id": {"type": "integer"}, "department": {"type": "string"},
              "period": {"type": "string"}, "limit": {"type": "integer"}}}},
         {"name": "search_memory",
@@ -94,6 +118,38 @@ def _execute(user: dict, created: list, file_ids=None):
             created.append(t)
             return {"ok": True, "task_id": t["id"], "assignee": t["assignee"], "department": t["department"],
                     "deadline": t["deadline"]}
+        if name == "send_message":
+            if user["role"] != "boss":
+                return {"error": "Faqat rahbar xabar yuboradi"}
+            try:
+                if inp.get("task_id"):
+                    t = tasks.get(int(inp["task_id"]))
+                    if t and t["assignee_id"] == int(inp["recipient_id"]):
+                        v = tasks.reply(user, t["id"], inp.get("text", ""))
+                        return {"ok": True, "to": v["assignee"], "task": v["title"], "deadline": v["deadline"], "note": "vazifa bo'yicha javob yetkazildi"}
+                return tasks.message(user, int(inp["recipient_id"]), inp.get("text", ""))
+            except Exception as e:
+                return {"error": str(e)}
+        if name == "set_report_time":
+            if user["role"] != "boss":
+                return {"error": "Faqat rahbar o'zgartiradi"}
+            import re
+            m = re.match(r"^\s*(\d{1,2})[:.](\d{2})\s*$", str(inp.get("time", "")))
+            if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+                return {"error": "Vaqt HH:MM ko'rinishida bo'lishi kerak"}
+            v = f"{int(m.group(1)):02d}:{m.group(2)}"
+            db.set_setting("daily_report_time", v)
+            return {"ok": True, "time": v}
+        if name == "message_boss":
+            if user["role"] != "head":
+                return {"error": "Faqat bo'lim boshlig'i uchun"}
+            try:
+                if inp.get("task_id"):
+                    v = tasks.ask(user, int(inp["task_id"]), inp.get("text", ""))
+                    return {"ok": True, "task": v["title"], "note": "savol rahbarga yuborildi; javobgacha muddat nazorati to'xtab turadi"}
+                return tasks.message_boss(user, inp.get("text", ""))
+            except Exception as e:
+                return {"error": str(e)}
         if name == "submit_answer":
             if user["role"] != "head":
                 return {"error": "Faqat bo'lim boshlig'i javob topshiradi"}
@@ -102,6 +158,8 @@ def _execute(user: dict, created: list, file_ids=None):
             except Exception as e:
                 return {"error": str(e)}
             created.append(t)
+            if t.get("asking"):
+                return {"ok": True, "status": t["label"], "note": "bu javob emas, aniqlashtiruvchi savol deb topildi — rahbarga yuborildi, vazifa jarayonda qoldi"}
             return {"ok": True, "status": t["label"], "complete": t["status"] != "incomplete", "ai_comment": t["ai_comment"]}
         if name == "task_stats":
             if user["role"] == "head":
@@ -148,13 +206,18 @@ def _system(user: dict, query: str) -> str:
         p.append("BO'LIM BOSHLIQLARI (vazifa faqat shularga beriladi):\n" + "\n".join(
             f"- id={h['id']}: {h['name']} ({h['department']})" for h in hs) if hs else "Bo'lim boshliqlari hali qo'shilmagan.")
         p.append(f"""VAZIFA BERISH QOIDASI:
+0. Avval FARQLA: VAZIFA — natija kutiladigan ish yoki savol (hisobot, raqam, hujjat, biror ishni bajarish). ODDIY XABAR — natija kutilmaydigan gap: salom, rahmat, tabrik, maqtov, eslatma, e'lon («ertaga 10:00 da majlis»), xodimning savoliga javob. Oddiy xabar uchun send_message chaqir — create_task EMAS (aks holda bajarilish foizi buziladi). Ikkilansang: «bajarildi» deb belgilanadigan aniq natija bormi? Yo'q bo'lsa — xabar.
 1. Rahbar bo'lim boshlig'iga ismi, familiyasi yoki bo'limi bilan murojaat qilib ish buyursa, nimadir so'rasa yoki topshiriq bersa — bu VAZIFA: darhol create_task chaqir. Tasdiq so'rab o'tirma.
 2. Kimga ekani aniq bo'lmasa (ism ro'yxatda yo'q yoki ikki kishiga mos) — taxmin qilma, qisqa qilib so'ra.
 3. Bir necha kishiga aytilsa — har biriga alohida create_task. «Hammaga» desa — hamma bo'lim boshliqlariga.
 4. description — rahbarning o'z so'zlari, hech narsa qo'shmay va qisqartirmay.
 5. Muddat: rahbar aytgan bo'lsa shuni qo'y (deadline_at yoki deadline_hours). Aytmagan bo'lsa: qisqa aniq savol (raqam, holat, ha/yo'q) — deadline_hours={db.setting('short_deadline_hours')}; kattaroq ish — until_end_of_day=true.
 6. Vazifa yuborilgach bir gap bilan tasdiqla: kimga, nima, muddat qachon.
-7. Rahbar hech kimning ismini aytmay savol bersa — bu senga savol: o'zing ma'lumotdan javob ber.""")
+7. Rahbar hech kimning ismini aytmay savol bersa — bu senga savol: o'zing ma'lumotdan javob ber.
+8. Bo'lim boshlig'i vazifa bo'yicha aniqlashtiruvchi savol bergan bo'lsa (chatda «❓ … aniqlashtirmoqda») va rahbar javob yozsa — send_message(recipient_id, text, task_id) bilan yetkaz. Yangi vazifa ochma.
+9. Rahbar vazifa noto'g'ri ochilganini aytsa (aslida oddiy xabar edi) — «Nazorat» bo'limida o'sha vazifani «Bekor qilish» mumkinligini ayt: bekor qilingan vazifa foizga kirmaydi.
+VAZIFA HOLATLARI (uch guruh): 🟢 bajarildi; 🟡 jarayonda (muddat o'tmagan — javob kutilmoqda, javob to'liq emas yoki xodim aniqlashtirmoqda); 🔴 bajarilmadi (muddat o'tdi). Bajarilish foizi faqat natijasi ma'lum vazifalardan (yashil va qizil) hisoblanadi.
+Kunlik hisobot har kuni {db.setting('daily_report_time') or '22:00'} da keladi; rahbar vaqtini o'zgartirishni so'rasa — set_report_time.""")
         deps = sorted({h["department"] for h in hs if h["department"]})
         p.append("BO'LIMLAR MA'LUMOTI: har bo'lim boshlig'i o'z manbalarini (ERP, jadvallar, fayllar) o'zi ulaydi. Sen ularning hammasidan o'qiy olasan. "
                  "Bo'limlar: " + (", ".join(deps) or "—") + """.
@@ -178,7 +241,9 @@ def _system(user: dict, query: str) -> str:
 2. Qaysi vazifaga ekani aniq bo'lmasa (bir nechta ochiq vazifa bor va matndan bilinmasa) — qisqa qilib so'ra.
 3. Natijani ayt: qabul qilindi yoki to'liq emas (AI izohi bilan — nima yetishmaydi).
 4. Foydalanuvchi javobni tayyorlashda yordam so'rasa (masalan «ma'lumotdan qoralama tayyorla») — ma'lumotdan tayyorlab ko'rsat, lekin u tasdiqlamaguncha topshirma.
-5. Oddiy savol yoki suhbat — topshirish emas.""")
+5. Oddiy savol yoki suhbat — topshirish emas.
+6. Foydalanuvchi vazifani tushunmay, rahbardan aniqlashtirmoqchi bo'lsa («qaysi loyiha?», «qaysi davr uchun?», «bu nima uchun kerak?») — bu JAVOB EMAS: message_boss(text, task_id) chaqir. Vazifa jarayonda qoladi, rahbar javobi kelguncha muddat nazorati to'xtab turadi.
+7. Rahbardan kelgan oddiy xabarga («✉️ Rahbardan xabar») javob yozsa — message_boss(text) bilan yetkaz.""")
     p.append("""MA'LUMOT BILAN ISHLASH:
 - Kompaniya raqamlari (sotuv, to'lov, qarzdorlik, soni, summasi) FAQAT describe_data → sql_query orqali olinadi. Hech qachon taxmin qilma va boshdan hisoblama.
 - Har bir raqam yonida manbasini ayt (manba nomi va oxirgi yangilanish vaqti).
@@ -224,7 +289,8 @@ def msg_view(m: dict) -> dict:
     files = [f for f in (db.one("SELECT id,name,mime FROM files WHERE id=?", (x,)) for x in meta.get("file_ids", [])) if f]
     cards = [tasks.view(t) for t in (tasks.get(i) for i in meta.get("task_ids", [])) if t]
     return {"id": m["id"], "role": m["role"], "content": m["content"], "at": clock.fmt_local(m["created_at"]),
-            "kind": meta.get("kind", ""), "color": meta.get("color", ""), "files": files, "tasks": cards}
+            "kind": meta.get("kind", ""), "color": meta.get("color", ""), "files": files, "tasks": cards,
+            "chart": meta.get("chart")}
 
 
 def chat_turn(user: dict, text: str, file_ids=None) -> dict:
