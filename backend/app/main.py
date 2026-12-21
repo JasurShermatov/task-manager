@@ -68,11 +68,24 @@ def api(*roles):
 
 
 # ---------------- auth ----------------
+_fails = {}   # login -> muvaffaqiyatsiz urinish vaqtlari (parol tanlashdan himoya; bitta jarayon ichida)
+FAIL_LIMIT, FAIL_WINDOW = 8, 600
+
+
 @api("public")
 def login(c):
-    r = auth.login(str(c["data"].get("login", "")), str(c["data"].get("password", "")))
+    lg = str(c["data"].get("login", "")).strip()
+    now = time.time()
+    recent = [t for t in _fails.get(lg.lower(), []) if now - t < FAIL_WINDOW]
+    if len(recent) >= FAIL_LIMIT:
+        raise ApiError("Juda ko'p noto'g'ri urinish. 10 daqiqadan keyin qayta urinib ko'ring.", 429)
+    r = auth.login(lg, str(c["data"].get("password", "")))
     if not r:
+        if len(_fails) > 5000:
+            _fails.clear()
+        _fails[lg.lower()] = recent + [now]
         raise ApiError("Login yoki parol noto'g'ri", 401)
+    _fails.pop(lg.lower(), None)
     return {"token": r[0], "user": r[1]}
 
 

@@ -13,6 +13,8 @@ with TestClient(app) as c:
     s, r = call("POST", "/api/login", json={"login": "admin", "password": "admin1234"}); assert s == 200, r
     adm = r["token"]
     assert call("POST", "/api/login", json={"login": "admin", "password": "x"})[0] == 401
+    codes = [call("POST", "/api/login", json={"login": "begona", "password": "x"})[0] for _ in range(9)]
+    assert codes[:8] == [401] * 8 and codes[8] == 429, codes   # parol tanlashdan himoya
     for name, lg, role, dep in [("Xurshid aka", "boss", "boss", ""), ("Jasur Shermatov", "jasur", "head", "Marketing"),
                                 ("Parvina Karimova", "parvina", "head", "Moliya")]:
         s, r = call("POST", "/api/users", adm, json={"name": name, "login": lg, "password": "1234", "role": role, "department": dep}); assert s == 200, r
