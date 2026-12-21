@@ -3,8 +3,8 @@ import { useRef, useState } from "react";
 import { api, post, del } from "@/lib/api";
 import { useApi, Pill, Spinner, Empty, Modal } from "@/components/ui";
 
-const KIND = { gsheet: "Google Sheets", api: "API", file: "Fayl" };
-const KINDS = [["gsheet", "Google Sheets"], ["api", "API"], ["file", "Fayl"]];
+const KIND = { gsheet: "Google Sheets", api: "API", file: "Fayl", erp: "ERP" };
+const KINDS = [["erp", "ERP"], ["gsheet", "Google Sheets"], ["api", "API"], ["file", "Fayl"]];
 const BOSS_DEPT = "Rahbariyat"; // rahbarning o'z / kompaniya darajasidagi manbalari
 
 /* 'YYYY-MM-DDTHH:MM:SSZ' (UTC) -> mahalliy 'DD.MM.YYYY HH:MM' */
@@ -28,7 +28,7 @@ function SourceCard({ s, onChange, onDeleted }) {
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
   const tables = s.tables || [];
-  const url = s.config && s.config.url;
+  const url = s.config && (s.config.url || s.config.base_url);
 
   async function sync() {
     setBusy("sync"); setErr("");
@@ -71,6 +71,7 @@ function SourceCard({ s, onChange, onDeleted }) {
       </div>
 
       {s.status === "error" && s.error && <div className="src-error">{s.error}</div>}
+      {s.status === "ok" && s.error && <div className="hint" style={{ marginTop: 10 }}>Ba'zi ro'yxatlar o'qilmadi: {s.error}</div>}
 
       <div className="src-meta">
         <span><b className="num">{Number(s.rows || 0).toLocaleString("ru-RU")}</b> qator</span>
@@ -114,7 +115,7 @@ function SourceCard({ s, onChange, onDeleted }) {
 
 function AddModal({ user, departments, onClose, onReload }) {
   const isHead = user.role === "head";
-  const [kind, setKind] = useState("gsheet");
+  const [kind, setKind] = useState("erp");
   // rahbar/admin uchun ro'yxat boshida «Rahbariyat»; rahbarda u default tanlov
   const deptOptions = departments.includes(BOSS_DEPT) ? departments : [BOSS_DEPT, ...departments];
   const [department, setDepartment] = useState(user.role === "boss" ? BOSS_DEPT : (departments[0] || BOSS_DEPT));
@@ -125,6 +126,28 @@ function AddModal({ user, departments, onClose, onReload }) {
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [erpUrl, setErpUrl] = useState("");
+  const [erpLogin, setErpLogin] = useState("");
+  const [erpPass, setErpPass] = useState("");
+  const [erpEps, setErpEps] = useState(null);     // null — hali tekshirilmagan
+  const [erpSel, setErpSel] = useState(() => new Set());
+  const [erpQ, setErpQ] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  async function erpCheck() {
+    setErr("");
+    if (!erpUrl.trim() || !erpLogin.trim() || !erpPass) { setErr("ERP manzili, login va parolni kiriting"); return; }
+    setChecking(true);
+    try {
+      const r = await post("/api/sources/erp/discover", { base_url: erpUrl.trim(), login: erpLogin.trim(), password: erpPass });
+      setErpEps(r.endpoints || []);
+      setErpUrl(r.base_url || erpUrl);
+      if (!name.trim() && r.title) setName(r.title);
+    } catch (e2) { setErr(e2.message); setErpEps(null); } finally { setChecking(false); }
+  }
+  function erpToggle(path) {
+    setErpSel((p) => { const n = new Set(p); if (n.has(path)) n.delete(path); else if (n.size < 25) n.add(path); return n; });
+  }
   const fileRef = useRef(null);
 
   function switchKind(k) { setKind(k); setErr(""); }
@@ -134,14 +157,18 @@ function AddModal({ user, departments, onClose, onReload }) {
     if (busy) return;
     setErr("");
     if (!isHead && !department.trim()) { setErr("Bo'limni tanlang"); return; }
-    if (kind !== "file" && !name.trim()) { setErr("Manba nomini kiriting"); return; }
-    if (kind !== "file" && !url.trim()) { setErr(kind === "gsheet" ? "Jadval havolasini kiriting" : "API manzilini kiriting"); return; }
+    if (kind === "erp" && !erpEps) { erpCheck(); return; }
+    if (kind === "erp" && erpSel.size === 0) { setErr("Kamida bitta ro'yxatni belgilang"); return; }
+    if (kind !== "file" && kind !== "erp" && !name.trim()) { setErr("Manba nomini kiriting"); return; }
+    if (kind !== "file" && kind !== "erp" && !url.trim()) { setErr(kind === "gsheet" ? "Jadval havolasini kiriting" : "API manzilini kiriting"); return; }
     if (kind === "file" && !file) { setErr("Fayl tanlang"); return; }
     setBusy(true);
     try {
       let r;
       const dep = isHead ? undefined : department.trim();
-      if (kind === "gsheet") {
+      if (kind === "erp") {
+        r = await post("/api/sources", { kind, name: name.trim() || "ERP", base_url: erpUrl.trim(), login: erpLogin.trim(), password: erpPass, paths: Array.from(erpSel), department: dep });
+      } else if (kind === "gsheet") {
         r = await post("/api/sources", { kind, name: name.trim(), url: url.trim(), department: dep });
       } else if (kind === "api") {
         r = await post("/api/sources", { kind, name: name.trim(), url: url.trim(), header_name: headerName.trim(), header_value: headerValue.trim(), department: dep });
@@ -191,10 +218,51 @@ function AddModal({ user, departments, onClose, onReload }) {
         )}
 
         <div className="field">
-          <label className="label">Nom{kind === "file" ? " (ixtiyoriy)" : ""}</label>
+          <label className="label">Nom{kind === "file" || kind === "erp" ? " (ixtiyoriy)" : ""}</label>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)}
-            placeholder={kind === "gsheet" ? "masalan: Sotuv jadvali" : kind === "api" ? "masalan: ERP — sotuvlar" : "bo'sh qolsa fayl nomi olinadi"} />
+            placeholder={kind === "erp" ? "masalan: SAFF ERP" : kind === "gsheet" ? "masalan: Sotuv jadvali" : kind === "api" ? "masalan: ERP — sotuvlar" : "bo'sh qolsa fayl nomi olinadi"} />
         </div>
+
+        {kind === "erp" && (
+          <>
+            <div className="field">
+              <label className="label" htmlFor="erp-url">ERP manzili</label>
+              <input id="erp-url" className="input" value={erpUrl} onChange={(e) => { setErpUrl(e.target.value); setErpEps(null); }} placeholder="https://txt.safferp.uz" />
+            </div>
+            <div className="grid c2">
+              <div className="field">
+                <label className="label" htmlFor="erp-login">Login</label>
+                <input id="erp-login" className="input" value={erpLogin} onChange={(e) => { setErpLogin(e.target.value); setErpEps(null); }} autoComplete="off" />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="erp-pass">Parol</label>
+                <input id="erp-pass" className="input" type="password" value={erpPass} onChange={(e) => { setErpPass(e.target.value); setErpEps(null); }} autoComplete="new-password" />
+              </div>
+            </div>
+            <div className="hint">ERP'da faqat ko'rish huquqi bor alohida foydalanuvchi yarating va shuni kiriting (admin emas). Tizim o'zi kiradi, token eskirsa o'zi yangilaydi va ma'lumotni muntazam tortib turadi. Parol shifrlangan holda saqlanadi.</div>
+            {erpEps === null ? (
+              <div><button type="button" className="btn" onClick={erpCheck} disabled={checking}>{checking ? <><Spinner /> Tekshirilmoqda…</> : "Ulanishni tekshirish"}</button></div>
+            ) : (
+              <div className="field">
+                <label className="label" htmlFor="erp-q">Qaysi ma'lumotlar kerak ({erpSel.size} / 25 tanlandi, jami {erpEps.length} ta ro'yxat)</label>
+                <input id="erp-q" className="input" value={erpQ} onChange={(e) => setErpQ(e.target.value)} placeholder="Qidirish: sotuv, shartnoma, to'lov, sales…" />
+                <div className="src-erp-list">
+                  {erpEps.filter((e) => { const q = erpQ.trim().toLowerCase(); return !q || `${e.label} ${e.path} ${e.tag}`.toLowerCase().includes(q); }).slice(0, 300).map((e) => (
+                    <label key={e.path} className="src-erp-row">
+                      <input type="checkbox" checked={erpSel.has(e.path)} onChange={() => erpToggle(e.path)} />
+                      <span className="grow">
+                        <span className="src-erp-name">{e.label}</span>
+                        <span className="src-erp-path">{e.tag ? `${e.tag} · ` : ""}{e.path}</span>
+                      </span>
+                    </label>
+                  ))}
+                  {erpEps.length === 0 && <div className="muted small">Bu foydalanuvchi uchun ulasa bo'ladigan ro'yxat topilmadi.</div>}
+                </div>
+                <div className="hint">Foydalanuvchi roli ruxsat bermagan ro'yxatlar ulanganda «ruxsat yo'q» deb ko'rsatiladi.</div>
+              </div>
+            )}
+          </>
+        )}
 
         {kind === "gsheet" && (
           <div className="field">
@@ -243,7 +311,7 @@ function AddModal({ user, departments, onClose, onReload }) {
         <div className="row" style={{ justifyContent: "flex-end" }}>
           <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Bekor qilish</button>
           <button type="submit" className="btn primary" disabled={busy}>
-            {busy ? <><Spinner /> Ulanmoqda…</> : "Ulash"}
+            {busy ? <><Spinner /> Ulanmoqda…</> : kind === "erp" && !erpEps ? "Tekshirish" : "Ulash"}
           </button>
         </div>
         {busy && <div className="hint">Katta jadval 10–20 soniya olishi mumkin.</div>}

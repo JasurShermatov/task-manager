@@ -127,7 +127,7 @@ def evaluate(t: dict, text: str, file_ids, user_id=None):
     content = [{"type": "text", "text": f"VAZIFA: {t['title']}\n{t['description']}\n\nJAVOB: {text}"}]
     content += file_blocks(file_ids, max_text=8000)
     try:
-        v = llm.forced_tool(VERDICT_SYSTEM, content, VERDICT_TOOL, model=db.setting("llm_fast_model"), user_id=user_id)
+        v = llm.forced_tool(VERDICT_SYSTEM, content, VERDICT_TOOL, model="fast", user_id=user_id)
         return bool(v.get("complete")), str(v.get("comment", ""))[:500]
     except Exception as e:
         return None, f"AI tekshiruvi o'tmadi: {str(e)[:150]}"

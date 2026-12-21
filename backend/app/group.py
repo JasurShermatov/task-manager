@@ -136,7 +136,7 @@ def _ai_boss(gid: int, boss: dict, text: str):
     created = []
     try:
         llm.run_agent(system, [{"role": "user", "content": text}], tool, agent._execute(boss, created),
-                      model=db.setting("llm_fast_model"), user_id=boss["id"], max_steps=6, max_tokens=1024)
+                      model="fast", user_id=boss["id"], max_steps=6, max_tokens=1024)
     except Exception as e:
         print("[guruh] vazifa ajratish xatosi:", repr(e)[:200])
         return
@@ -155,7 +155,7 @@ def _ai_head(gid: int, user: dict, text: str, file_ids):
     content = ("OCHIQ VAZIFALAR:\n" + "\n".join(f"#{t['id']}: {t['title']} — {t['description'][:300]}" for t in ot) +
                f"\n\nBIRIKTIRILGAN FAYLLAR: {len(file_ids or [])} ta\n\nXABAR: {text}")
     try:
-        v = llm.forced_tool(system, content, MATCH_TOOL, model=db.setting("llm_fast_model"), user_id=user["id"])
+        v = llm.forced_tool(system, content, MATCH_TOOL, model="fast", user_id=user["id"])
     except Exception as e:
         print("[guruh] javob aniqlash xatosi:", repr(e)[:200])
         return

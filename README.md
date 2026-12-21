@@ -46,9 +46,10 @@ Demo ma'lumot (rahbar + 10 bo'lim, namunaviy vazifalar; parollar `1234`): `cd ba
 - **Kunlik hisobot.** Har kuni 22:00 da (Sozlamalar'da o'zgaradi) rahbar chatiga tushadi: bugun nechta vazifa berildi, nechta javob keldi, kim bajarmadi — bo'limlar kesimida. Raqamlar kod bilan hisoblanadi, AI faqat xulosa yozadi. «Kunlik hisobot» tugmasi bilan istalgan payt olinadi.
 - **Ma'lumot.** Har manba `sources.db` ga jadval bo'lib tushadi; AI raqamlarni faqat-o'qish SQL bilan hisoblaydi. Bo'lim boshlig'i faqat o'z bo'limi jadvallarini ko'radi — bu SQLite authorizer bilan majburlanadi, promptga ishonilmaydi.
 - **Xotira.** (1) suhbat tarixi, (2) AI o'zi yozib qo'yadigan faktlar, (3) hamma narsa — hujjat bo'laklari, suhbatlar, vazifalar va javoblar — bitta indeksda; har savolda vektor + to'liq matn qidiruvi (RRF) bilan tegishli bo'laklar topilib modelga beriladi. Embedding: OpenAI (kalit bo'lsa) / Ollama / kalitsiz zaxira. Admin → **Xotira** bo'limida nazorat: nima indekslangan, AI nimani eslab qolgan, qidiruvni sinash.
-- **Ikki kalit.** Claude — asosiy miya (chat, vazifa ajratish, tekshiruv, tahlil, internet qidiruv). OpenAI — ovozni matnga o'tkazish va xotira embedding'i.
+- **Miya provayderi.** Admin → Sozlamalar'da tanlanadi: OpenAI (`gpt-6.3-astra`) yoki Claude. OpenAI tanlansa bitta kalit hammasiga yetadi: miya, ovoz→matn va xotira embedding'i. Internet qidiruv hozircha faqat Claude bilan ishlaydi.
+- **ERP ulanishi.** Integratsiyalar → Manba ulash → ERP: manzil + faqat-o'qish foydalanuvchisining login/paroli. Tizim ERP'ning `openapi.json` tavsifini o'qiydi, o'zi login qiladi (token eskirsa qayta kiradi), tanlangan ro'yxatlarni sahifalab to'liq tortadi; muntazam (Sozlamalar: daqiqalarda) va AI savol berayotgan paytda yangilaydi. Parol bazada shifrlangan (`data/secret.key` yoki `SECRET_KEY`). Faqat GET — ERP'da hech narsa o'zgarmaydi.
 
 ## Cheklovlar (hozircha yo'q)
 
 Telegram bildirishnoma · Uysot uchun maxsus konnektor (API manzili bo'lsa «API» turi orqali ulanadi) · takrorlanuvchi vazifalar ·
-integratsiya tokenlarini shifrlash (hozir bazada ochiq saqlanadi) · Google Sheets faqat «havolasi bor har kim ko'ra oladi» rejimida.
+API turidagi manba tokenini shifrlash (ERP paroli shifrlangan) · Google Sheets faqat «havolasi bor har kim ko'ra oladi» rejimida.

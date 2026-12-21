@@ -5,7 +5,9 @@ Har bir manba ikki joyga tushadi:
   2) xotira indeksi (bo'laklar) — matn bo'yicha qidiruv uchun.
 """
 import csv
+import hashlib
 import io
+import time
 import json
 import re
 import sqlite3
@@ -14,7 +16,7 @@ from pathlib import Path
 
 import requests
 
-from . import config, db, memory
+from . import config, db, erp, memory, vault
 
 MAX_ROWS_INDEX = 3000   # RAG uchun bo'laklanadigan qatorlar chegarasi (SQL hammasini ko'radi)
 
@@ -194,7 +196,7 @@ def sync(sid: int):
     cfg = db.jload(src["config"], {})
     old_tables = db.jload(src["tables"], [])
     try:
-        tables, texts = [], []   # texts: [(sarlavha, matn)]
+        tables, texts, warnings = [], [], []   # texts: [(sarlavha, matn)]
         sheets = []              # [(nom, qatorlar)]
         if src["kind"] == "gsheet":
             gid = _gsheet_id(cfg.get("url", ""))
@@ -225,6 +227,32 @@ def sync(sid: int):
                 sheets = [("api", [cols] + [[x.get(c, "") for c in cols] for x in flat])]
             else:
                 texts.append((src["name"], json.dumps(data, ensure_ascii=False, indent=1) if data is not None else r.text))
+        elif src["kind"] == "erp":
+            base, user, pw = cfg["base_url"], cfg["login"], vault.dec(cfg.get("password", ""))
+            token = erp.login(base, cfg["recipe"], user, pw)
+            for ep in cfg.get("endpoints", []):
+                try:
+                    try:
+                        recs, raw = erp.fetch_all(base, token, ep, _find_records)
+                    except PermissionError:      # token eskirdi — qayta kiramiz
+                        token = erp.login(base, cfg["recipe"], user, pw)
+                        recs, raw = erp.fetch_all(base, token, ep, _find_records)
+                    if recs is None and isinstance(raw, dict):
+                        recs = [raw]             # ro'yxat emas, bitta umumiy ko'rsatkichlar obyekti
+                    if not recs:
+                        continue
+                    flat = [_flat(x) for x in recs if isinstance(x, dict)]
+                    cols = []
+                    for x in flat:
+                        for k in x:
+                            if k not in cols:
+                                cols.append(k)
+                    if cols:
+                        sheets.append((ep["label"], [cols] + [[x.get(c, "") for c in cols] for x in flat]))
+                except Exception as e:
+                    warnings.append(f"{ep['label']}: {str(e)[:120]}")
+            if not sheets and warnings:
+                raise ValueError("; ".join(warnings)[:480])
         elif src["kind"] == "file":
             f = db.one("SELECT * FROM files WHERE id=?", (cfg.get("file_id"),))
             if not f:
@@ -243,22 +271,36 @@ def sync(sid: int):
         else:
             raise ValueError("Noma'lum manba turi")
 
+        # O'zgarmagan bo'lsa hech narsa qayta yozilmaydi (tez-tez sinxronlashda baza va embedding xarajatini tejaydi)
+        digest = hashlib.sha1(json.dumps([sheets, texts], ensure_ascii=False, default=str, sort_keys=True).encode()).hexdigest()
+        note = "; ".join(warnings)[:480]
+        if src["status"] == "ok" and old_tables and db.setting(f"src_hash_{sid}") == digest:
+            db.run("UPDATE sources SET error=?, last_sync=? WHERE id=?", (note, db.now(), sid))
+            return db.one("SELECT * FROM sources WHERE id=?", (sid,))
+        # Xotira (RAG) indeksi: fayl — har safar; jonli manbalar — ko'pi bilan soatiga bir marta (raqamlar baribir SQL orqali olinadi)
+        last_idx = float(db.setting(f"src_indexed_{sid}", "0") or 0)
+        reindex = src["kind"] == "file" or time.time() - last_idx > 3600
         _drop_tables(sid, old_tables)
-        memory.delete_ref("doc", f"src{sid}")
+        if reindex:
+            memory.delete_ref("doc", f"src{sid}")
         total = 0
         for i, (label, rows) in enumerate(sheets):
             header, body = _clean_rows(rows)
             if not header or not body:
                 continue
             tables.append(_store_table(sid, i + 1, label, header, body))
-            _index_table(src, label, header, body)
+            if reindex:
+                _index_table(src, label, header, body)
             total += len(body)
-        for title, t in texts:
-            memory.add("doc", t[:400_000], ref=f"src{sid}", department=src["department"], title=title)
+        if reindex:
+            for title, t in texts:
+                memory.add("doc", t[:400_000], ref=f"src{sid}", department=src["department"], title=title)
+            db.set_setting(f"src_indexed_{sid}", str(time.time()))
         if not tables and not texts:
             raise ValueError("Manbada ma'lumot topilmadi (bo'sh)")
-        db.run("UPDATE sources SET status='ok', error='', tables=?, rows=?, last_sync=? WHERE id=?",
-               (json.dumps(tables, ensure_ascii=False), total, db.now(), sid))
+        db.set_setting(f"src_hash_{sid}", digest)
+        db.run("UPDATE sources SET status='ok', error=?, tables=?, rows=?, last_sync=? WHERE id=?",
+               (note, json.dumps(tables, ensure_ascii=False), total, db.now(), sid))
     except Exception as e:
         db.run("UPDATE sources SET status='error', error=?, last_sync=? WHERE id=?", (str(e)[:500], db.now(), sid))
     return db.one("SELECT * FROM sources WHERE id=?", (sid,))
@@ -281,9 +323,11 @@ def visible(user: dict):
 
 def public(src: dict) -> dict:
     cfg = db.jload(src["config"], {})
-    safe = {k: v for k, v in cfg.items() if k != "header_value"}
+    safe = {k: v for k, v in cfg.items() if k not in ("header_value", "password", "recipe", "endpoints")}
     if cfg.get("header_value"):
         safe["header_value"] = "••••"
+    if src["kind"] == "erp":
+        safe["endpoints"] = [e["label"] for e in cfg.get("endpoints", [])]
     return {**{k: src[k] for k in ("id", "department", "kind", "name", "status", "error", "rows", "last_sync", "created_at")},
             "config": safe, "tables": db.jload(src["tables"], [])}
 
@@ -346,3 +390,17 @@ def sql_query(user: dict, sql: str, limit: int = 200):
         return {"error": str(e)[:300], "hint": "describe_data bilan jadval va ustun nomlarini tekshiring."}
     finally:
         c.close()
+
+
+def refresh_stale(user: dict, max_age: int = 90, budget: float = 25.0):
+    """AI savol berayotgan paytda jonli manbalarni (ERP, API, Sheets) yangilab oladi — javobdagi raqam shu daqiqaniki bo'lsin."""
+    start = time.time()
+    for s in visible(user):
+        if s["kind"] not in ("erp", "api", "gsheet") or time.time() - start > budget:
+            continue
+        try:
+            age = (db.parse(db.now()) - db.parse(s["last_sync"])).total_seconds() if s["last_sync"] else 1e9
+        except Exception:
+            age = 1e9
+        if age > max_age:
+            sync(s["id"])

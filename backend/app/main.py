@@ -16,7 +16,7 @@ from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
-from . import agent, auth, clock, config, db, group, memory, reports, sources, tasks
+from . import agent, auth, clock, config, db, erp, group, memory, reports, sources, tasks, vault
 
 
 class ApiError(Exception):
@@ -220,7 +220,7 @@ def users_update(c):
 
 
 # ---------------- admin: sozlamalar ----------------
-EDITABLE = ["company_name", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "openai_api_key", "stt_model",
+EDITABLE = ["company_name", "llm_provider", "openai_llm_model", "openai_fast_model", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "openai_api_key", "stt_model",
             "embed_provider", "openai_embed_model", "ollama_url", "ollama_embed_model", "work_start", "work_end",
             "work_days", "short_deadline_hours", "history_messages", "memory_top_k", "source_sync_minutes", "daily_report_time"]
 
@@ -234,7 +234,8 @@ def settings_get(c):
     out = {k: db.setting(k) for k in EDITABLE}
     for k in config.SECRET_KEYS:
         out[k] = _mask(out[k])
-    return {"settings": out, "memory": memory.stats(),
+    from . import llm
+    return {"settings": out, "memory": memory.stats(), "active_provider": llm.provider(), "active_model": llm.resolve_model(),
             "usage": db.q("SELECT u.name, g.model, SUM(g.input_tokens) input_tokens, SUM(g.output_tokens) output_tokens, "
                           "SUM(g.calls) calls FROM usage g LEFT JOIN users u ON u.id=g.user_id "
                           "WHERE g.day>=? GROUP BY g.user_id, g.model ORDER BY input_tokens DESC",
@@ -527,6 +528,20 @@ def sources_post(c):
                "header_value": str(d.get("header_value", "")).strip()}
         if not cfg["url"].startswith(("http://", "https://")):
             raise ApiError("API manzili http(s):// bilan boshlanishi kerak")
+    elif kind == "erp":
+        base = erp.norm_base(str(d.get("base_url", "")))
+        lg, pw = str(d.get("login", "")).strip(), str(d.get("password", ""))
+        paths = [str(x) for x in (d.get("paths") or [])][:25]
+        if not lg or not pw or not paths:
+            raise ApiError("ERP login, parol va kamida bitta ro'yxat tanlang")
+        spec = erp.load_spec(base)
+        recipe = erp.login_recipe(spec, base)
+        erp.login(base, recipe, lg, pw)                     # noto'g'ri parol bo'lsa shu yerda to'xtaydi
+        eps = [e for e in erp.endpoints(spec) if e["path"] in set(paths)]
+        if not eps:
+            raise ApiError("Tanlangan ro'yxatlar ERP API'da topilmadi")
+        cfg = {"base_url": base, "login": lg, "password": vault.enc(pw), "recipe": recipe, "endpoints": eps}
+        name = name or "ERP"
     elif kind == "file":
         if not c["uploads"]:
             raise ApiError("Fayl tanlang")
@@ -540,6 +555,21 @@ def sources_post(c):
     sid = db.run("INSERT INTO sources(department,owner_id,kind,name,config,created_at) VALUES(?,?,?,?,?,?)",
                  (dept, u["id"], kind, name or kind, json.dumps(cfg), db.now()))
     return {"source": sources.public(sources.sync(sid))}
+
+
+@api("boss", "head", "admin")
+def erp_discover(c):
+    """ERP manzili + login + parolni tekshiradi va ulasa bo'ladigan ro'yxatlarni qaytaradi (hech narsa saqlanmaydi)."""
+    d = c["data"]
+    base = erp.norm_base(str(d.get("base_url", "")))
+    lg, pw = str(d.get("login", "")).strip(), str(d.get("password", ""))
+    if not lg or not pw:
+        raise ApiError("Login va parolni kiriting")
+    spec = erp.load_spec(base)
+    erp.login(base, erp.login_recipe(spec, base), lg, pw)
+    eps = erp.endpoints(spec)
+    return {"base_url": base, "title": (spec.get("info") or {}).get("title", ""),
+            "endpoints": [{"path": e["path"], "label": e["label"], "tag": e["tag"]} for e in eps]}
 
 
 def _own_source(c):
@@ -578,10 +608,10 @@ def _background():
         try:
             tasks.mark_overdue()
             reports.tick()
-            every = max(int(db.setting("source_sync_minutes", "15") or 15), 2) * 60
+            every = max(int(db.setting("source_sync_minutes", "15") or 15), 1) * 60
             if time.time() - last_sync > every:
                 last_sync = time.time()
-                for s in db.q("SELECT id FROM sources WHERE kind IN ('gsheet','api')"):
+                for s in db.q("SELECT id FROM sources WHERE kind IN ('gsheet','api','erp')"):
                     sources.sync(s["id"])
         except Exception as e:
             print("[fon] xato:", repr(e)[:200])
@@ -627,6 +657,7 @@ routes = [
     Route("/api/tasks/{id:int}/decision", task_decision, methods=["POST"]),
     Route("/api/dashboard", dashboard), Route("/api/profile/{id:int}", profile), Route("/api/poll", poll),
     Route("/api/sources", sources_get, methods=["GET"]), Route("/api/sources", sources_post, methods=["POST"]),
+    Route("/api/sources/erp/discover", erp_discover, methods=["POST"]),
     Route("/api/sources/{id:int}/sync", source_sync, methods=["POST"]),
     Route("/api/sources/{id:int}", source_delete, methods=["DELETE"]),
     Route("/api/facts", facts_get), Route("/api/facts/{id:int}", fact_delete, methods=["DELETE"]),

@@ -37,6 +37,10 @@ CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localh
 
 # Baza bo'sh bo'lganda ishlatiladigan boshlang'ich qiymatlar (keyin admin paneldan o'zgaradi)
 DEFAULT_SETTINGS = {
+    # miya: auto | anthropic | openai  (auto: Claude kaliti bo'lsa Claude, faqat OpenAI kaliti bo'lsa OpenAI)
+    "llm_provider": os.environ.get("LLM_PROVIDER", "auto"),
+    "openai_llm_model": os.environ.get("OPENAI_LLM_MODEL", "gpt-6.3-astra"),
+    "openai_fast_model": os.environ.get("OPENAI_FAST_MODEL", "gpt-6.3-astra"),
     "anthropic_api_key": os.environ.get("ANTHROPIC_API_KEY", ""),
     "llm_model": os.environ.get("LLM_MODEL", "claude-opus-5-5"),
     "llm_fast_model": os.environ.get("LLM_FAST_MODEL", "claude-sonnet-5-5"),
@@ -55,7 +59,7 @@ DEFAULT_SETTINGS = {
     "history_messages": "40",
     "memory_top_k": "12",
     "daily_report_time": "22:00",
-    "source_sync_minutes": "15",
+    "source_sync_minutes": "5",
     "company_name": os.environ.get("COMPANY_NAME", "TXT"),
 }
 SECRET_KEYS = {"anthropic_api_key", "openai_api_key"}

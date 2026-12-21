@@ -29,10 +29,29 @@ def _record(user_id, model, usage):
         pass
 
 
+def provider() -> str:
+    """Miya qaysi provayderda: anthropic (Claude) yoki openai (GPT)."""
+    p = db.setting("llm_provider", "auto")
+    if p in ("anthropic", "openai"):
+        return p
+    return "openai" if db.setting("openai_api_key") and not db.setting("anthropic_api_key") else "anthropic"
+
+
+def resolve_model(model=None) -> str:
+    """model: None (asosiy) | 'fast' (tekshiruv, tez ishlar) | aniq model nomi."""
+    if model and model != "fast":
+        return model
+    if provider() == "openai":
+        return db.setting("openai_fast_model" if model == "fast" else "openai_llm_model")
+    return db.setting("llm_fast_model" if model == "fast" else "llm_model")
+
+
 def call(messages, system="", tools=None, model=None, max_tokens=4096, tool_choice=None, user_id=None):
-    model = model or db.setting("llm_model")
     if config.MOCK_LLM:
         return _mock(messages, system, tools or [], tool_choice)
+    model = resolve_model(model)
+    if provider() == "openai":
+        return _call_openai(messages, system, tools, model, max_tokens, tool_choice, user_id)
     key = db.setting("anthropic_api_key")
     if not key:
         raise LLMError("Claude API kaliti kiritilmagan. Admin → Sozlamalar bo'limida kiriting.")
@@ -64,6 +83,106 @@ def call(messages, system="", tools=None, model=None, max_tokens=4096, tool_choi
             time.sleep(3 * (attempt + 1)); continue
         break
     raise LLMError(last or "Claude API javob bermadi")
+
+
+# ---------------- OpenAI (Chat Completions) ----------------
+# Ichkarida hamma joyda Anthropic ko'rinishidagi xabarlar ishlatiladi; shu yerda OpenAI ko'rinishiga o'giriladi va javob qaytarib o'giriladi.
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+
+
+def _pdf_text(b64: str) -> str:
+    try:
+        import base64, io
+        from pypdf import PdfReader
+        return "\n\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(base64.b64decode(b64))).pages)[:60_000]
+    except Exception:
+        return ""
+
+
+def _to_openai(messages, system):
+    out = [{"role": "system", "content": system}] if system else []
+    for m in messages:
+        c = m["content"]
+        if isinstance(c, str):
+            out.append({"role": m["role"], "content": c}); continue
+        if m["role"] == "assistant":
+            text = "\n".join(b.get("text", "") for b in c if b.get("type") == "text").strip()
+            calls = [{"id": b["id"], "type": "function",
+                      "function": {"name": b["name"], "arguments": json.dumps(b.get("input") or {}, ensure_ascii=False)}}
+                     for b in c if b.get("type") == "tool_use"]
+            msg = {"role": "assistant", "content": text or None}
+            if calls:
+                msg["tool_calls"] = calls
+            if text or calls:
+                out.append(msg)
+            continue
+        parts = []
+        for b in c:
+            t = b.get("type")
+            if t == "tool_result":
+                rc = b.get("content")
+                out.append({"role": "tool", "tool_call_id": b["tool_use_id"],
+                            "content": rc if isinstance(rc, str) else json.dumps(rc, ensure_ascii=False, default=str)})
+            elif t == "text":
+                parts.append({"type": "text", "text": b.get("text", "")})
+            elif t == "image":
+                src = b.get("source", {})
+                parts.append({"type": "image_url", "image_url": {"url": f"data:{src.get('media_type')};base64,{src.get('data')}"}})
+            elif t == "document":
+                txt = _pdf_text(b.get("source", {}).get("data", ""))
+                parts.append({"type": "text", "text": "[PDF matni]\n" + txt if txt else "[PDF matnini o'qib bo'lmadi]"})
+        if parts:
+            out.append({"role": "user", "content": parts})
+    return out
+
+
+def _call_openai(messages, system, tools, model, max_tokens, tool_choice, user_id):
+    key = db.setting("openai_api_key")
+    if not key:
+        raise LLMError("OpenAI API kaliti kiritilmagan. Admin → Sozlamalar bo'limida kiriting.")
+    # fikrlaydigan modellarda bu chegara ichki mulohazani ham o'z ichiga oladi — shuning uchun kengroq
+    body = {"model": model, "messages": _to_openai(messages, system), "max_completion_tokens": max(int(max_tokens), 16000)}
+    fns = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                             "parameters": t.get("input_schema") or {"type": "object", "properties": {}}}}
+           for t in (tools or []) if t.get("input_schema") is not None]     # server tool'lar (web qidiruv) bu yo'lda yo'q
+    if fns:
+        body["tools"] = fns
+        if tool_choice and tool_choice.get("name"):
+            body["tool_choice"] = {"type": "function", "function": {"name": tool_choice["name"]}}
+    last = None
+    for attempt in range(3):
+        try:
+            r = requests.post(OPENAI_URL, timeout=600, json=body, headers={"Authorization": "Bearer " + key})
+        except requests.RequestException as e:
+            last = f"Tarmoq xatosi: {e}"
+            time.sleep(2 * (attempt + 1)); continue
+        if r.status_code == 200:
+            data = r.json()
+            msg = (data.get("choices") or [{}])[0].get("message") or {}
+            content = []
+            if msg.get("content"):
+                content.append({"type": "text", "text": msg["content"]})
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                content.append({"type": "tool_use", "id": tc.get("id"), "name": fn.get("name"), "input": args})
+            u = data.get("usage") or {}
+            usage = {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}
+            _record(user_id, model, usage)
+            return {"content": content, "usage": usage,
+                    "stop_reason": "tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn"}
+        try:
+            msg = r.json().get("error", {}).get("message", r.text[:300])
+        except Exception:
+            msg = r.text[:300]
+        last = f"OpenAI API xatosi ({r.status_code}): {msg}"
+        if r.status_code in (429, 500, 502, 503):
+            time.sleep(3 * (attempt + 1)); continue
+        break
+    raise LLMError(last or "OpenAI API javob bermadi")
 
 
 def text_of(resp) -> str:

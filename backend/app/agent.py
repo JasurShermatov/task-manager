@@ -108,6 +108,7 @@ def _execute(user: dict, created: list, file_ids=None):
             return {"results": [{"tur": r["kind"], "sarlavha": r["title"], "bolim": r["department"],
                                  "sana": clock.fmt_local(r["created_at"]), "matn": r["text"][:1500]} for r in rows]}
         if name == "describe_data":
+            sources.refresh_stale(user)     # jonli manbalar eskirgan bo'lsa shu yerda yangilanadi
             return sources.describe_data(user)
         if name == "sql_query":
             return sources.sql_query(user, inp.get("sql", ""))

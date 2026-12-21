@@ -67,7 +67,7 @@ def build(boss: dict) -> str:
     if not d["heads"]:
         return text
     try:
-        resp = llm.call([{"role": "user", "content": text}], model=db.setting("llm_fast_model"), user_id=boss["id"], max_tokens=600,
+        resp = llm.call([{"role": "user", "content": text}], model="fast", user_id=boss["id"], max_tokens=600,
                         system="Sen rahbarning yordamchisisan. Quyidagi kunlik hisobot raqamlariga tayanib, rahbar uchun 3-5 gapli "
                                "XULOSA yoz (o'zbekcha, muloyim, aniq): kim yaxshi ishladi, kimda muammo bor, ertaga nimaga e'tibor "
                                "berish kerak. Yangi raqam o'ylab topma, faqat berilgan ma'lumotdan foydalan. Sarlavhasiz, oddiy matn.")
