@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, api, uploadFiles, fileUrl } from "@/lib/api";
 import { serverStt, dictationSupported, startDictation } from "@/lib/dictation";
-import { ReportChart, Md, TaskCard, Files, Modal, Spinner, Empty, Pill } from "@/components/ui";
+import { Icon, CopyBtn, ReportChart, Md, TaskCard, Files, Modal, Spinner, Empty, Pill } from "@/components/ui";
 
 const SUGGEST = {
   boss: [
@@ -389,7 +389,24 @@ export default function Chat({ user, initialText }) {
     }
   }
 
-  function renderMessage(m) {
+  function renderMessage(m, i) {
+    if (m.kind === "error" || (m.role === "assistant" && !m.kind && /^⚠️/.test(m.content || ""))) {
+      const prev = [...messages.slice(0, i)].reverse().find((x) => x.role === "user");
+      const again = prev ? cleanText(prev.content) : "";
+      return (
+        <div key={m.id} className="chat-notify red chat-error">
+          <div className="grow">
+            <Md text={m.content.replace(/^⚠️\s*/, "")} />
+            {again && (
+              <button type="button" className="btn sm mt" onClick={() => { setText(again); if (taRef.current) taRef.current.focus(); }}>
+                <Icon name="retry" size={14} /> Savolni qayta yozish
+              </button>
+            )}
+          </div>
+          <span className="chat-time nowrap">{m.at}</span>
+        </div>
+      );
+    }
     if (m.kind === "notify") {
       return (
         <div key={m.id} className={`chat-notify ${m.color || "wait"}`}>
@@ -421,7 +438,7 @@ export default function Chat({ user, initialText }) {
         <div key={m.id} className="chat-msg user">
           {body && <div className="chat-bubble">{body}</div>}
           <Attachments files={m.files} />
-          <div className="chat-time">{m.at}</div>
+          <div className="chat-meta">{body && <CopyBtn text={body} />}<span className="chat-time">{m.at}</span></div>
         </div>
       );
     }
@@ -448,7 +465,7 @@ export default function Chat({ user, initialText }) {
               ))}
             </div>
           )}
-          <div className="chat-time">{m.at}</div>
+          <div className="chat-meta"><span className="chat-time">{m.at}</span>{m.content && <CopyBtn text={m.content} />}</div>
         </div>
       </div>
     );
@@ -543,11 +560,11 @@ export default function Chat({ user, initialText }) {
             <div className="row between">
               <div className="row gap-s">
                 <input ref={fileRef} type="file" multiple hidden onChange={(e) => attach(e.target.files)} />
-                <button type="button" className="btn ghost icon" title="Fayl yoki rasm biriktirish" disabled={uploading || sending} onClick={() => fileRef.current && fileRef.current.click()}>📎</button>
+                <button type="button" className="btn ghost icon" title="Fayl yoki rasm biriktirish" disabled={uploading || sending} onClick={() => fileRef.current && fileRef.current.click()} aria-label="Fayl yoki rasm biriktirish"><Icon name="clip" /></button>
                 <button type="button" className={`btn ghost icon ${recording ? "chat-rec-on" : ""}`} title={recording ? "To'xtatish" : "Ovoz bilan yozish"} disabled={transcribing || sending} onClick={toggleRec}>
-                  {recording ? "■" : "🎙"}
+                  <Icon name={recording ? "stop" : "mic"} />
                 </button>
-                {recording && <span className="chat-rec"><i /> Yozilmoqda {mmss(recSec)} — to'xtatish uchun ■ bosing</span>}
+                {recording && <span className="chat-rec"><i /> Yozilmoqda {mmss(recSec)} — to'xtatish uchun tugmani yana bosing</span>}
                 {transcribing && <span className="row gap-s small muted"><Spinner /> Matnga o'girilmoqda…</span>}
               </div>
               <div className="row gap-s">

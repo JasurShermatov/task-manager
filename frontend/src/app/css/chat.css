@@ -103,3 +103,16 @@
   .rep-row { grid-template-columns: 1fr auto; row-gap: 4px; }
   .rep-track { grid-column: 1 / -1; order: 3; }
 }
+
+/* xabar ostidagi qator: vaqt + nusxa olish */
+.chat-meta { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.chat-msg.user .chat-meta { margin-top: 0; }
+.chat-meta .chat-time { margin-top: 0; }
+.copy-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 0; border-radius: 8px; background: none;
+  color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
+.copy-btn:hover, .copy-btn:focus-visible { background: var(--surface-2); color: var(--text); }
+.copy-btn.done { color: var(--green); }
+.chat-error { background: var(--red-bg); border-color: var(--red-line); }
+.chat-error .btn { display: inline-flex; align-items: center; gap: 6px; }
+.icon { display: block; flex: none; }
+@media (hover: none) { .copy-btn { height: 32px; padding: 0 10px; } }

@@ -78,6 +78,45 @@ export function fmtLeft(sec) {
   return late ? `${txt} kechikdi` : `${txt} qoldi`;
 }
 
+/* ---------- ikonkalar (chiziqli, matn rangida) ---------- */
+const ICONS = {
+  clip: <path d="M21 11.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l8.9-8.9a3.7 3.7 0 015.2 5.2l-8.9 8.9a1.8 1.8 0 01-2.6-2.6l8.2-8.2" />,
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21M8.5 21h7" /></>,
+  stop: <rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none" />,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M5.5 15H5a2 2 0 01-2-2V5a2 2 0 012-2h8a2 2 0 012 2v.5" /></>,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  retry: <><path d="M4 12a8 8 0 0113.7-5.7L20 8.5" /><path d="M20 4v4.5h-4.5M20 12a8 8 0 01-13.7 5.7L4 15.5" /><path d="M4 20v-4.5h4.5" /></>,
+};
+export function Icon({ name, size = 18 }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[name]}</svg>
+  );
+}
+
+/* ---------- matndan nusxa olish ---------- */
+export function CopyBtn({ text, label = "Nusxa olish" }) {
+  const [done, setDone] = useState(false);
+  async function copy() {
+    const t = String(text || "");
+    try {
+      await navigator.clipboard.writeText(t);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch {}
+      document.body.removeChild(ta);
+    }
+    setDone(true); setTimeout(() => setDone(false), 1600);
+  }
+  return (
+    <button type="button" className={`copy-btn ${done ? "done" : ""}`} onClick={copy} title={label} aria-label={label}>
+      <Icon name={done ? "check" : "copy"} size={14} /><span>{done ? "Nusxalandi" : "Nusxa"}</span>
+    </button>
+  );
+}
+
 /* ---------- statistika chizig'i ---------- */
 export function StatBar({ s }) {
   const total = Math.max(s.given || 0, 1);

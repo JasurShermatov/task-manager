@@ -15,7 +15,10 @@ body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); -w
 h1, h2, h3, p { margin: 0; }
 a { color: inherit; }
 button, input, select, textarea { font: inherit; color: inherit; }
-::selection { background: #0a0a0a; color: #fff; }
+::selection { background: rgba(10, 10, 10, .16); color: inherit; }
+/* qora fondagi matn (xabar pufakchasi, faol menyu, asosiy tugma) — belgilash ko'rinib turishi uchun teskari rang */
+.chat-bubble::selection, .chat-bubble *::selection, .nav.active::selection, .nav.active *::selection,
+.btn.primary::selection, .tab.active::selection { background: rgba(255, 255, 255, .38); color: #fff; }
 
 /* ---- karkas ---- */
 .shell { display: grid; grid-template-columns: 240px 1fr; height: 100vh; }

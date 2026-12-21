@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, put, api, uploadFiles } from "@/lib/api";
 import { serverStt, dictationSupported, startDictation } from "@/lib/dictation";
-import { Md, TaskCard, Modal, Spinner, Empty, Avatar } from "@/components/ui";
+import { Icon, Md, TaskCard, Modal, Spinner, Empty, Avatar } from "@/components/ui";
 import { Attachments, isImage, cleanText, mmss } from "@/components/views/Chat";
 
 const SEEN_KEY = "tm_group_seen";
@@ -448,9 +448,9 @@ export default function Group({ user, groupId, onBack }) {
               <div className="row between">
                 <div className="row gap-s">
                   <input ref={fileRef} type="file" multiple hidden onChange={(e) => attach(e.target.files)} />
-                  <button type="button" className="btn ghost icon" title="Fayl yoki rasm biriktirish" disabled={uploading || sending} onClick={() => fileRef.current && fileRef.current.click()}>📎</button>
+                  <button type="button" className="btn ghost icon" title="Fayl yoki rasm biriktirish" disabled={uploading || sending} onClick={() => fileRef.current && fileRef.current.click()} aria-label="Fayl yoki rasm biriktirish"><Icon name="clip" /></button>
                   <button type="button" className={`btn ghost icon ${recording ? "chat-rec-on" : ""}`} title={recording ? "To'xtatish" : "Ovoz bilan yozish"} disabled={transcribing || sending} onClick={toggleRec}>
-                    {recording ? "■" : "🎙"}
+                    <Icon name={recording ? "stop" : "mic"} />
                   </button>
                   {recording && <span className="chat-rec"><i /> Yozilmoqda {mmss(recSec)}</span>}
                   {transcribing && <span className="row gap-s small muted"><Spinner /> Matnga o'girilmoqda…</span>}
