@@ -1,5 +1,6 @@
 """Claude API (Messages) mijoz + tool-use sikli. MOCK_LLM=1 bo'lsa tarmoqsiz soxta javob (test uchun)."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 import re
 import time
 
@@ -63,6 +64,10 @@ def call(messages, system="", tools=None, model=None, max_tokens=4096, tool_choi
         body["tools"] = tools
     if tool_choice:
         body["tool_choice"] = tool_choice
+    plain = dict(body)
+    cached = _with_cache(body) if db.setting("prompt_cache", "1") == "1" else None
+    if cached:
+        body = cached
     last = None
     for attempt in range(3):
         try:
@@ -73,8 +78,15 @@ def call(messages, system="", tools=None, model=None, max_tokens=4096, tool_choi
             time.sleep(2 * (attempt + 1)); continue
         if r.status_code == 200:
             data = r.json()
-            _record(user_id, model, data.get("usage", {}))
+            us = dict(data.get("usage", {}) or {})
+            us["input_tokens"] = int(us.get("input_tokens", 0)) + int(us.get("cache_creation_input_tokens") or 0) + int(us.get("cache_read_input_tokens") or 0)
+            _record(user_id, model, us)
             return data
+        if r.status_code == 400 and body is not plain and "cache" in r.text.lower():
+            body = plain                       # kesh belgisi qabul qilinmadi — oddiy so'rov bilan davom etamiz
+            db.set_setting("prompt_cache", "0")
+            print("[llm] prompt keshi o'chirildi:", r.text[:200])
+            continue
         try:
             msg = r.json().get("error", {}).get("message", r.text[:300])
         except Exception:
@@ -84,6 +96,29 @@ def call(messages, system="", tools=None, model=None, max_tokens=4096, tool_choi
             time.sleep(3 * (attempt + 1)); continue
         break
     raise LLMError(last or "Claude API javob bermadi")
+
+
+def _with_cache(body: dict):
+    """Ko'p qadamli javobda har qadam butun ko'rsatma va suhbatni qayta yuboradi. Kesh belgilari bilan takroriy qism
+    qayta ishlanmaydi — javob tezroq va arzonroq. Hech narsa belgilanmasa None."""
+    try:
+        out = dict(body)
+        mark = {"type": "ephemeral"}
+        if isinstance(out.get("system"), str) and len(out["system"]) > 3000:
+            out["system"] = [{"type": "text", "text": out["system"], "cache_control": mark}]
+        msgs = list(out.get("messages") or [])
+        if len(msgs) >= 3:                      # suhbatning shu paytgacha bo'lgan qismi
+            last = dict(msgs[-1])
+            c = last.get("content")
+            blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [dict(b) for b in (c or [])]
+            if blocks and blocks[-1].get("type") in ("text", "tool_result", "image", "document"):
+                blocks[-1]["cache_control"] = mark
+                last["content"] = blocks
+                msgs[-1] = last
+                out["messages"] = msgs
+        return out if (out.get("system") is not body.get("system") or out.get("messages") is not body.get("messages")) else None
+    except Exception:
+        return None
 
 
 # ---------------- OpenAI (Chat Completions) ----------------
@@ -190,6 +225,9 @@ def text_of(resp) -> str:
     return "\n".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text").strip()
 
 
+PARALLEL_SAFE = {"sql_query", "describe_data", "search_memory", "task_stats", "list_tasks", "web_search"}
+
+
 def run_agent(system, messages, tools, execute, model=None, user_id=None, max_steps=12, max_tokens=4096):
     """Tool-use sikli. execute(name, input) -> JSON'ga aylanadigan natija. -> yakuniy matn."""
     messages = list(messages)
@@ -204,16 +242,21 @@ def run_agent(system, messages, tools, execute, model=None, user_id=None, max_st
             continue
         if stop == "tool_use":
             messages.append({"role": "assistant", "content": content})
-            results = []
-            for b in content:
-                if b.get("type") != "tool_use":
-                    continue
+            uses = [b for b in content if b.get("type") == "tool_use"]
+
+            def one(b):
                 try:
-                    out = execute(b["name"], b.get("input") or {})
+                    return execute(b["name"], b.get("input") or {})
                 except Exception as e:
-                    out = {"error": str(e)[:300]}
-                results.append({"type": "tool_result", "tool_use_id": b["id"],
-                                "content": json.dumps(out, ensure_ascii=False, default=str)[:60_000]})
+                    return {"error": str(e)[:300]}
+            # faqat o'qiydigan tool'lar bir vaqtda ishlaydi (tezroq); yozadiganlari (vazifa, xabar, xotira) — navbat bilan
+            if len(uses) > 1 and all(b["name"] in PARALLEL_SAFE for b in uses):
+                with ThreadPoolExecutor(min(len(uses), 6)) as ex:
+                    outs = list(ex.map(one, uses))
+            else:
+                outs = [one(b) for b in uses]
+            results = [{"type": "tool_result", "tool_use_id": b["id"],
+                        "content": json.dumps(out, ensure_ascii=False, default=str)[:60_000]} for b, out in zip(uses, outs)]
             messages.append({"role": "user", "content": results})
             continue
         if t:

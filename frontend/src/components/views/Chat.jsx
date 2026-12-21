@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, api, uploadFiles, fileUrl } from "@/lib/api";
 import { serverStt, dictationSupported, startDictation } from "@/lib/dictation";
-import { Icon, CopyBtn, ReportChart, Md, TaskCard, Files, Modal, Spinner, Empty, Pill } from "@/components/ui";
+import { AnswerChart, Icon, CopyBtn, ReportChart, Md, TaskCard, Files, Modal, Spinner, Empty, Pill } from "@/components/ui";
 
 const SUGGEST = {
   boss: [
@@ -447,6 +447,7 @@ export default function Chat({ user, initialText }) {
         <div className="chat-mark">AI</div>
         <div className="grow chat-ai-body">
           <Md text={m.content} />
+          {(m.charts || []).map((ch, ci) => <AnswerChart key={ci} chart={ch} />)}
           {m.tasks && m.tasks.length > 0 && (
             <div className="col chat-tasks">
               {m.tasks.map((t) => (

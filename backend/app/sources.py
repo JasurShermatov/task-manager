@@ -195,6 +195,7 @@ ERP_WORKERS = 6
 _erp_lock = threading.Lock()
 _running = set()          # hozir to'liq yuklanayotgan ERP manbalari (id)
 _run_lock = threading.Lock()
+_only_locks = {}          # manba id -> so'rov oldidagi yangilash uchun qulf
 
 
 def _age(ts) -> float:
@@ -213,6 +214,10 @@ def _sync_erp(src: dict, only=None):
         if only is None:
             _running.add(sid)
     try:
+        if only is not None:
+            # so'rov oldidagi yangilash: bir manba uchun navbat bilan (parallel SQL so'rovlar bir-birining yozuvini bosib ketmasin)
+            with _only_locks.setdefault(sid, threading.Lock()):
+                return _sync_erp_run(db.one("SELECT * FROM sources WHERE id=?", (sid,)) or src, only)
         return _sync_erp_run(src, only)
     finally:
         if only is None:

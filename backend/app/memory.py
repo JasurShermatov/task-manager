@@ -192,13 +192,29 @@ def _scope_sql(user: dict):
     if user["role"] in ("boss", "admin"):
         # hamma bo'lim ma'lumoti; boshqalarning shaxsiy suhbati emas
         # + bo'limlar ulagan manbalar (ref 'src…'); boshqalarning shaxsiy suhbati va chatga yuklagan fayllari emas
-        return "(user_id IS NULL OR user_id=? OR (kind='doc' AND ref LIKE 'src%'))", [user["id"]]
+        # hujjatlar (kind='doc'): kim yuklaganidan qat'i nazar — bo'limlar ulagan manbalar ham, chatga biriktirilgan fayllar ham.
+        # Boshqalarning AI bilan shaxsiy yozishmasi (kind='msg') rahbarga ochilmaydi.
+        return "(user_id IS NULL OR user_id=? OR kind='doc')", [user["id"]]
     return "((user_id=?) OR (user_id IS NULL AND (department=? OR department='')))", [user["id"], user["department"]]
 
 
 def _fts_query(text: str) -> str:
     toks = [t for t in re.findall(r"\w+", text.lower()) if len(t) > 1][:24]
     return " OR ".join(f'"{t}"*' for t in toks)
+
+
+_qcache = {}
+
+
+def _query_vec(query: str):
+    key = (model_name(), query.strip().lower()[:2000])
+    hit = _qcache.get(key)
+    if hit is None:
+        hit, _ = embed([query])
+        if len(_qcache) > 500:
+            _qcache.clear()
+        _qcache[key] = hit
+    return hit
 
 
 def search(user: dict, query: str, k: int = 10, kinds=None):
@@ -215,7 +231,7 @@ def search(user: dict, query: str, k: int = 10, kinds=None):
     try:
         ids, mat = _matrix()
         if len(ids):
-            qv, _ = embed([query])
+            qv = _query_vec(query)
             if mat.shape[1] == qv.shape[1]:
                 sims = mat @ qv[0]
                 order = np.argsort(-sims)

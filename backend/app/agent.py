@@ -55,6 +55,19 @@ def _tools(user: dict):
                 "text": {"type": "string", "description": "Foydalanuvchining javobi — o'z so'zlari bilan, to'liq"}},
                 "required": ["task_id", "text"]}})
     t += [
+        {"name": "show_chart",
+         "description": "Javob ostida GRAFIK ko'rsatadi. Raqamlarni taqqoslash, taqsimot yoki vaqt bo'yicha o'zgarishni tushuntirganda ishlat "
+                        "(ayniqsa rahbar «grafikda», «ko'rgazmali», «hisobot» desa). Faqat tool'lardan olingan HAQIQIY raqamlar bilan — "
+                        "o'ylab topilgan yoki taxminiy raqam bilan grafik chizma. Bitta javobda 3 tagacha grafik. Grafikdagi asosiy xulosani matnda ham ayt.",
+         "input_schema": {"type": "object", "properties": {
+             "title": {"type": "string", "description": "Grafik nimani ko'rsatishi (qisqa)"},
+             "type": {"type": "string", "enum": ["bar", "line"], "description": "bar — toifalarni taqqoslash; line — vaqt bo'yicha o'zgarish"},
+             "labels": {"type": "array", "items": {"type": "string"}, "description": "X o'qi belgilari (toifalar yoki sanalar), 24 tagacha"},
+             "series": {"type": "array", "description": "1–4 ta qator", "items": {"type": "object", "properties": {
+                 "name": {"type": "string"}, "values": {"type": "array", "items": {"type": "number"}}}, "required": ["name", "values"]}},
+             "unit": {"type": "string", "description": "O'lchov birligi: ta, so'm, mln so'm, %, m² …"},
+             "source": {"type": "string", "description": "Raqamlar qaysi manbadan olingani"}},
+             "required": ["title", "type", "labels", "series"]}},
         {"name": "task_stats",
          "description": "Vazifalar statistikasi uch guruhda: finished (bajarildi), in_progress (jarayonda), failed (bajarilmadi). "
                         "pct_done — natijasi ma'lum vazifalardan (bajarildi + bajarilmadi) hisoblanadi; jarayondagilar foizni tushirmaydi. "
@@ -106,8 +119,36 @@ def _tools(user: dict):
     return t
 
 
-def _execute(user: dict, created: list, file_ids=None):
+def _clean_chart(inp: dict):
+    """Model yuborgan grafikni tekshiradi va tartibga keltiradi. Yaroqsiz bo'lsa — None."""
+    labels = [str(x)[:40] for x in (inp.get("labels") or [])][:24]
+    series = []
+    for s in (inp.get("series") or [])[:4]:
+        vals = []
+        for v in (s or {}).get("values") or []:
+            try:
+                vals.append(float(v))
+            except (TypeError, ValueError):
+                vals.append(0.0)
+        vals = (vals + [0.0] * len(labels))[:len(labels)]
+        if labels and any(vals):
+            series.append({"name": str((s or {}).get("name", ""))[:40] or "Qiymat", "values": vals})
+    if not labels or not series:
+        return None
+    return {"title": str(inp.get("title", ""))[:120], "type": "line" if inp.get("type") == "line" and len(labels) > 1 else "bar",
+            "labels": labels, "series": series, "unit": str(inp.get("unit", ""))[:20], "source": str(inp.get("source", ""))[:160]}
+
+
+def _execute(user: dict, created: list, file_ids=None, charts: list = None):
     def run(name, inp):
+        if name == "show_chart":
+            ch = _clean_chart(inp or {})
+            if ch is None:
+                return {"error": "Grafik uchun labels va kamida bitta raqamli series kerak"}
+            if charts is None or len(charts) >= 3:
+                return {"error": "Bitta javobda 3 tadan ko'p grafik bo'lmaydi"}
+            charts.append(ch)
+            return {"ok": True, "note": "grafik javob ostida ko'rsatiladi; matnda uni qayta jadval qilib yozma, faqat xulosani ayt"}
         if name == "create_task":
             if user["role"] != "boss":
                 return {"error": "Faqat rahbar vazifa bera oladi"}
@@ -256,6 +297,8 @@ Kunlik hisobot har kuni {db.setting('daily_report_time') or '22:00'} da keladi; 
 - Strategiya, bozor, «dunyoda/O'zbekistonda qanday qilishyapti» savollarida web_search ishlat va ichki ma'lumot bilan birlashtir: avval bizdagi holat (raqam bilan), keyin tashqi tajriba, keyin aniq tavsiya.
 - Muhim va barqaror faktlarni remember bilan saqla.
 HECH QACHON quruq «bilmayman» dema. Avval hamma yo'lni sinab ko'r: describe_data/sql_query (katalog katta bo'lsa query bilan bir necha kalit so'zni sinab ko'r: sotuv, shartnoma, to'lov, lid, mijoz, kassa…), search_memory, list_tasks/task_stats, web_search. Shunda ham topilmasa — yuqoridagi qisqa shaklda ayt va bitta yo'l taklif qil. Rahbar bilan gaplashayotgan bo'lsang — kerakli ma'lumotni tegishli bo'lim boshlig'idan vazifa qilib so'rab berishni taklif qil.
+GRAFIK: raqamlarni taqqoslaganda, taqsimot yoki dinamikani ko'rsatganda (3 va undan ko'p raqam) show_chart bilan grafik qo'sh — rahbar uchun ko'rgazmali bo'lsin. Bitta-ikkita raqam uchun grafik kerak emas. Raqam topilmagan bo'lsa grafik chizma.
+TEZLIK: bir qadamda bir nechta mustaqil so'rov kerak bo'lsa (masalan bir nechta jadvaldan son olish) — ularni BIRGA, bitta qadamda chaqir: ular parallel bajariladi.
 USLUB: muloyim va hurmat bilan («siz»), foydalanuvchi tilida (odatda o'zbekcha). Avval javobning o'zi, keyin tafsilot. Qisqa, aniq, raqam bilan. Keraksiz kirish so'zlarisiz, maqtovsiz.""")
     st = sources.status_lines(user)
     p.append("ULANGAN MANBALAR HOLATI (hozir):\n" + ("\n".join(st) if st else "hech qanday manba ulanmagan."))
@@ -292,7 +335,7 @@ def msg_view(m: dict) -> dict:
     cards = [tasks.view(t) for t in (tasks.get(i) for i in meta.get("task_ids", [])) if t]
     return {"id": m["id"], "role": m["role"], "content": m["content"], "at": clock.fmt_local(m["created_at"]),
             "kind": meta.get("kind", ""), "color": meta.get("color", ""), "files": files, "tasks": cards,
-            "chart": meta.get("chart")}
+            "chart": meta.get("chart"), "charts": meta.get("charts") or []}
 
 
 LEARN_TOOL = {
@@ -343,6 +386,49 @@ def _learn_later(user: dict, text: str):
         threading.Thread(target=job, daemon=True).start()
 
 
+def _keep_file(user: dict, fid: int):
+    from pathlib import Path
+    f = db.one("SELECT * FROM files WHERE id=?", (fid,))
+    if not f or not Path(f["path"]).exists():
+        return
+    ext = Path(f["name"]).suffix.lower()
+    # 1) jadval fayli — to'liq (hamma qatori bilan) manba bo'lib ulanadi: aniq hisob-kitob SQL orqali
+    if ext in (".xlsx", ".xlsm", ".csv"):
+        dup = [s for s in db.q("SELECT id, config FROM sources WHERE owner_id=? AND kind='file'", (user["id"],))
+               if (db.jload(s["config"], {}) or {}).get("file_id") == fid]
+        if not dup and db.one("SELECT COUNT(*) n FROM sources WHERE owner_id=?", (user["id"],))["n"] < 60:
+            dept = user["department"] if user["role"] == "head" else "Rahbariyat"
+            sid = db.run("INSERT INTO sources(department,owner_id,kind,name,config,created_at) VALUES(?,?,?,?,?,?)",
+                         (dept, user["id"], "file", f"Chatdan: {f['name']}"[:120], json.dumps({"file_id": fid, "from_chat": True}), db.now()))
+            src = sources.sync(sid)
+            if src and src["status"] == "ok":
+                return
+            sources.delete(sid)                      # jadval sifatida o'qilmadi — pastda matn sifatida saqlanadi
+    raw = Path(f["path"]).read_bytes()
+    t = sources.file_text(f["name"], raw)
+    if len(t.strip()) >= 200 or ext not in (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        if t.strip():
+            memory.add("doc", t[:400_000], ref=f"file{fid}", user_id=user["id"], department=user["department"] or "", title=f["name"])
+        return
+    # 2) skaner qilingan PDF yoki rasm — matni yo'q: AI ichidagini o'qib, xotiraga yozib qo'yadi (fonda)
+    if config.MOCK_LLM:
+        return
+
+    def job():
+        try:
+            resp = llm.call([{"role": "user", "content": tasks.file_blocks([fid]) + [{"type": "text", "text":
+                "Shu fayl ichidagi ma'lumotni kelajakda qidirib topish uchun matnga o'gir. Avval 2-3 gapda bu qanday hujjat ekanini yoz "
+                "(turi, kimdan/kimga, sana, mavzu). Keyin ichidagi matnni imkon qadar to'liq va aniq ko'chir: raqamlar, summalar, sanalar, "
+                "ismlar, jadvallar (qatorma-qator). O'zingdan hech narsa qo'shma; o'qib bo'lmagan joyni [o'qilmadi] deb belgilab ket."}]}],
+                model="fast", user_id=user["id"], max_tokens=8000)
+            txt = llm.text_of(resp).strip()
+            if len(txt) > 40:
+                memory.add("doc", txt[:400_000], ref=f"file{fid}", user_id=user["id"], department=user["department"] or "", title=f["name"])
+        except Exception as e:
+            print("[xotira] faylni o'qib bo'lmadi:", f["name"], repr(e)[:200])
+    threading.Thread(target=job, daemon=True).start()
+
+
 def chat_turn(user: dict, text: str, file_ids=None) -> dict:
     text = (text or "").strip()
     file_ids = file_ids or []
@@ -355,31 +441,26 @@ def chat_turn(user: dict, text: str, file_ids=None) -> dict:
     if history and history[-1]["role"] == "user":
         history.append({"role": "assistant", "content": "(javob berilmagan)"})
     messages = history + [{"role": "user", "content": content}]
-    created = []
+    created, charts = [], []
     try:
-        reply = llm.run_agent(_system(user, text), messages, _tools(user), _execute(user, created, file_ids), user_id=user["id"],
+        reply = llm.run_agent(_system(user, text), messages, _tools(user), _execute(user, created, file_ids, charts), user_id=user["id"],
                               max_steps=30 if user["role"] == "boss" else 16, max_tokens=8000)
     except llm.LLMError as e:
         reply = f"⚠️ {e}"
     except Exception as e:
         reply = f"⚠️ Ichki xatolik: {str(e)[:200]}"
     mid = db.run("INSERT INTO messages(user_id,role,content,meta,created_at) VALUES(?,?,?,?,?)",
-                 (user["id"], "assistant", reply, json.dumps({"task_ids": [t["id"] for t in created]}), db.now()))
+                 (user["id"], "assistant", reply, json.dumps({"task_ids": [t["id"] for t in created], "charts": charts}, ensure_ascii=False), db.now()))
     # suhbat ham xotiraga tushadi (shaxsiy: faqat egasi topadi)
     if len(stored) > 15:
         memory.add("msg", f"{user['name']}: {stored}", ref=f"u{user['id']}", user_id=user["id"], title="Suhbat")
     if len(reply) > 40 and not reply.startswith("⚠️"):
         memory.add("msg", f"AI javobi: {reply}", ref=f"u{user['id']}", user_id=user["id"], title="Suhbat")
-    for fid in file_ids:   # chatga yuklangan fayl matni ham shaxsiy xotiraga
-        f = db.one("SELECT * FROM files WHERE id=?", (fid,))
-        if f:
-            try:
-                from pathlib import Path
-                t = sources.file_text(f["name"], Path(f["path"]).read_bytes())
-                if t.strip():
-                    memory.add("doc", t[:200_000], ref=f"file{fid}", user_id=user["id"], title=f["name"])
-            except Exception:
-                pass
+    for fid in file_ids:   # chatga yuklangan fayl ham xotiraga tushadi (keyin ham topiladi; rahbar yordamchisi ham ko'radi)
+        try:
+            _keep_file(user, fid)
+        except Exception as e:
+            print("[xotira] fayl:", fid, repr(e)[:200])
     _learn_later(user, text)
     return msg_view(db.one("SELECT * FROM messages WHERE id=?", (mid,)))
 

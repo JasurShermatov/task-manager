@@ -175,6 +175,96 @@ export function ReportChart({ chart }) {
   );
 }
 
+/* ---------- AI javobidagi grafik (ustunli yoki chiziqli, 1–4 qator) ---------- */
+const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600"];   // toifa ranglari — tartibi o'zgarmaydi
+const fmtNum = (v) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("ru-RU") : String(Math.round(v * 100) / 100));
+const fmtAxis = (v) => {
+  const a = Math.abs(v);
+  if (a >= 1e9) return `${Math.round(v / 1e8) / 10} mlrd`;
+  if (a >= 1e6) return `${Math.round(v / 1e5) / 10} mln`;
+  if (a >= 1e4) return `${Math.round(v / 100) / 10} ming`;
+  return fmtNum(v);
+};
+
+export function AnswerChart({ chart }) {
+  const c = chart || {};
+  const labels = c.labels || [];
+  const series = (c.series || []).slice(0, 4);
+  if (!labels.length || !series.length) return null;
+  const all = series.flatMap((s) => s.values);
+  const max = Math.max(...all, 0), min = Math.min(...all, 0);
+  const span = max - min || 1;
+  const unit = c.unit ? ` ${c.unit}` : "";
+  const many = labels.length > 12;
+  const tip = (s, i) => `${labels[i]} — ${s.name}: ${fmtNum(s.values[i])}${unit}`;
+  let plot;
+  if (c.type === "line") {
+    const W = 640, H = 220, L = 8, R = 8, T = 12, B = 8;
+    const x = (i) => L + ((W - L - R) * i) / Math.max(labels.length - 1, 1);
+    const y = (v) => T + (H - T - B) * (1 - (v - min) / span);
+    plot = (
+      <div className="ach-line">
+        <div className="ach-y"><span>{fmtAxis(max)}</span><span>{fmtAxis(min + span / 2)}</span><span>{fmtAxis(min)}</span></div>
+        <div className="grow">
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={c.title}>
+            {[0, 0.5, 1].map((g) => <line key={g} x1={L} x2={W - R} y1={T + (H - T - B) * g} y2={T + (H - T - B) * g} className="ach-grid" />)}
+            {series.map((s, si) => (
+              <g key={s.name}>
+                <polyline fill="none" stroke={SERIES[si]} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round"
+                  points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(" ")} />
+                {s.values.map((v, i) => (
+                  <g key={i}>
+                    {!many && <circle cx={x(i)} cy={y(v)} r="4" fill={SERIES[si]} stroke="#fff" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+                    <circle cx={x(i)} cy={y(v)} r="12" fill="transparent"><title>{tip(s, i)}</title></circle>
+                  </g>
+                ))}
+              </g>
+            ))}
+          </svg>
+          <div className="ach-x">{labels.map((l, i) => <span key={i}>{!many || i % Math.ceil(labels.length / 8) === 0 || i === labels.length - 1 ? l : ""}</span>)}</div>
+        </div>
+      </div>
+    );
+  } else {
+    plot = (
+      <div className="ach-bars" style={{ gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}>
+        {labels.map((l, i) => (
+          <div key={i} className="ach-col">
+            <div className="ach-group">
+              {series.map((s, si) => (
+                <div key={s.name} className="ach-bar-wrap" title={tip(s, i)}>
+                  {series.length === 1 && !many && <span className="ach-val">{fmtAxis(s.values[i])}</span>}
+                  <i style={{ height: `${Math.max((100 * Math.max(s.values[i], 0)) / (max || 1), s.values[i] > 0 ? 2 : 0)}%`, background: SERIES[si] }} />
+                </div>
+              ))}
+            </div>
+            <span className="ach-label" title={l}>{l}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <figure className="ach">
+      <figcaption>{c.title}{c.unit ? <span className="ach-unit"> · {c.unit}</span> : null}</figcaption>
+      {series.length > 1 && (
+        <div className="rep-legend">{series.map((s, si) => <span key={s.name}><span className="dot" style={{ background: SERIES[si] }} /> {s.name}</span>)}</div>
+      )}
+      {plot}
+      <details className="ach-table">
+        <summary>Jadval ko'rinishi</summary>
+        <div className="ach-scroll">
+          <table>
+            <thead><tr><th />{series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead>
+            <tbody>{labels.map((l, i) => <tr key={i}><td>{l}</td>{series.map((s) => <td key={s.name} className="num">{fmtNum(s.values[i])}{unit}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      </details>
+      {c.source && <div className="rep-foot">Manba: {c.source}</div>}
+    </figure>
+  );
+}
+
 /* ---------- 14 kunlik dinamika: kuniga berilgan va bajarilgan vazifalar ---------- */
 export function TrendChart({ days }) {
   const rows = days || [];
