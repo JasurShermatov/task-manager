@@ -59,6 +59,8 @@ DEFAULT_SETTINGS = {
     "auto_memory": "1",          # suhbatdan barqaror faktlarni o'zi ajratib, uzoq xotiraga yozadi
     "openai_api_key": os.environ.get("OPENAI_API_KEY", ""),
     "stt_model": os.environ.get("OPENAI_STT_MODEL", "gpt-4o-transcribe"),
+    "stt_language": "uz",        # nutq tili: uz | ru | auto (aniq til berilsa tanish ancha yaxshilanadi)
+    "stt_fix": "1",              # tanilgan matnni AI kontekst bo'yicha tuzatadi (ismlar, atamalar, sheva)
     # xotira: auto | openai | ollama | hash
     "embed_provider": os.environ.get("EMBED_PROVIDER", "auto"),
     "openai_embed_model": os.environ.get("OPENAI_EMBED_MODEL", "text-embedding-3-large"),

@@ -253,7 +253,7 @@ export default function Group({ user, groupId, onBack }) {
     }
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch {
       setErr("Mikrofonga ruxsat berilmadi. Brauzer sozlamalaridan ruxsat bering.");
       return;

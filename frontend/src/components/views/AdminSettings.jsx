@@ -175,6 +175,10 @@ export default function AdminSettings({ user }) {
               <span>Internetdan qidirishga ruxsat (bozor, tajriba, yangiliklar bo'yicha savollar uchun)</span>
             </label>
             <label className="adm-check">
+              <input type="checkbox" checked={form.stt_fix !== "0"} onChange={setBool("stt_fix")} />
+              <span>Ovozli xabarni AI tuzatadi: noto'g'ri eshitilgan so'zlar, ismlar va sheva kontekstga qarab to'g'rilanadi (ma'no o'zgarmaydi; 1–2 soniya qo'shadi).</span>
+            </label>
+            <label className="adm-check">
               <input type="checkbox" checked={form.auto_memory !== "0"} onChange={setBool("auto_memory")} />
               <span>Avtomatik xotira: suhbatda aytilgan barqaror faktlarni (tuzilma, obyektlar, kim nimaga javobgar, qarorlar) AI o'zi eslab qoladi. Ro'yxati «Xotira» bo'limida, o'chirish mumkin.</span>
             </label>
@@ -195,6 +199,13 @@ export default function AdminSettings({ user }) {
             <div className="grid c2">
               <Field label="Ovoz→matn modeli">
                 <input className="input mono" value={form.stt_model || ""} onChange={set("stt_model")} />
+              </Field>
+              <Field label="Nutq tili" hint="Til aniq tanlansa, ovoz ancha to'g'ri taniladi.">
+                <select className="select" value={form.stt_language || "uz"} onChange={set("stt_language")}>
+                  <option value="uz">O'zbekcha</option>
+                  <option value="ru">Ruscha</option>
+                  <option value="auto">Avtomatik (aralash gapirilsa)</option>
+                </select>
               </Field>
               <Field label="Xotira provayderi">
                 <select className="select" value={form.embed_provider || "auto"} onChange={set("embed_provider")}>
