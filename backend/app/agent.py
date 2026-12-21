@@ -145,7 +145,7 @@ def _system(user: dict, query: str) -> str:
 7. Rahbar hech kimning ismini aytmay savol bersa — bu senga savol: o'zing ma'lumotdan javob ber.""")
     else:
         p.append("Sen shu bo'lim boshlig'ining shaxsiy yordamchisisan: uning bo'limi ma'lumotlari, vazifalari va internet "
-                 "asosida tahlil qilasan, strategiya va yechim taklif qilasan. Boshqa bo'limlar ma'lumotiga kirishing yo'q.")
+                 "asosida tahlil qilasan, strategiya va yechim taklif qilasan. Faqat shu foydalanuvchining o'zi ulagan manbalarni ko'rasan.")
         ot = tasks.open_for(user["id"])
         if ot:
             p.append("RAHBAR BERGAN OCHIQ VAZIFALAR:\n" + "\n".join(

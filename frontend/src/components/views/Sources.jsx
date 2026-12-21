@@ -116,7 +116,7 @@ function SourceCard({ s, onChange, onDeleted }) {
 }
 
 function AddModal({ user, departments, onClose, onReload }) {
-  const isHead = user.role === "head";
+  const isHead = true; // manba shaxsiy — bo'lim tanlanmaydi
   const [kind, setKind] = useState("erp");
   // rahbar/admin uchun ro'yxat boshida «Rahbariyat»; rahbarda u default tanlov
   const deptOptions = departments.includes(BOSS_DEPT) ? departments : [BOSS_DEPT, ...departments];
@@ -339,7 +339,7 @@ function AddModal({ user, departments, onClose, onReload }) {
 export default function Sources({ user }) {
   const { data, error, loading, reload, setData } = useApi("/api/sources", { interval: 6000 });
   const [adding, setAdding] = useState(false);
-  const isHead = user.role === "head";
+  const isHead = user.role !== "admin"; // administrator hamma manbani bo'lim bo'yicha ko'radi
 
   const sources = (data && data.sources) || [];
   const departments = (data && data.departments) || [];
@@ -360,7 +360,7 @@ export default function Sources({ user }) {
       <div className="page-head">
         <div className="grow">
           <div className="h1">Integratsiyalar</div>
-          <div className="sub">Ulangan manbalardan AI aniq raqamlarni o'qiydi. Har bo'lim o'z ma'lumotini ulaydi; rahbar hammasini ko'radi.</div>
+          <div className="sub">Ulangan manbalardan AI aniq raqamlarni o'qiydi. Siz ulagan manbani faqat siz va sizning AI yordamchingiz ko'radi.</div>
         </div>
         <button className="btn primary" onClick={() => setAdding(true)}>+ Manba ulash</button>
       </div>

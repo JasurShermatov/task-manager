@@ -98,7 +98,7 @@ def _index_table(src, label, header, body):
         lines = []
         for r in body[i:i + step]:
             lines.append(" | ".join(f"{h}: {v}" for h, v in zip(header, r) if str(v).strip()))
-        memory.add("doc", "\n".join(lines), ref=f"src{src['id']}", department=src["department"], title=title, split=False)
+        memory.add("doc", "\n".join(lines), ref=f"src{src['id']}", user_id=src["owner_id"], title=title, split=False)
 
 
 def _drop_tables(sid: int, tables):
@@ -262,7 +262,7 @@ def _sync_erp(src: dict, only=None):
             memory.delete_ref("doc", f"src{sid}")
             for t in tables:
                 memory.add("doc", f"ERP jadvali «{t['label']}» ({t.get('tag', '')}) — SQL jadval nomi {t['table']}. Ustunlar: " + ", ".join(t["columns"][:60]),
-                           ref=f"src{sid}", department=src["department"], title=f"{src['name']} — {t['label']}", split=False)
+                           ref=f"src{sid}", user_id=src["owner_id"], title=f"{src['name']} — {t['label']}", split=False)
             db.set_setting(f"src_hash_{sid}", cat)
         fields = "status='ok', error=?, tables=?, rows=?" + ("" if only is not None else ", last_sync=?")
         args = [note, json.dumps(tables, ensure_ascii=False), sum(t["rows"] for t in tables)] + ([] if only is not None else [stamp])
@@ -354,7 +354,7 @@ def sync(sid: int):
             total += len(body)
         if reindex:
             for title, t in texts:
-                memory.add("doc", t[:400_000], ref=f"src{sid}", department=src["department"], title=title)
+                memory.add("doc", t[:400_000], ref=f"src{sid}", user_id=src["owner_id"], title=title)
             db.set_setting(f"src_indexed_{sid}", str(time.time()))
         if not tables and not texts:
             raise ValueError("Manbada ma'lumot topilmadi (bo'sh)")
@@ -376,9 +376,16 @@ def delete(sid: int):
 
 
 def visible(user: dict):
-    if user["role"] in ("boss", "admin"):
+    """Manba faqat uni ulagan odamga (va uning AI yordamchisiga) ko'rinadi. Administrator ro'yxatni boshqaruv uchun ko'radi."""
+    if user["role"] == "admin":
         return db.q("SELECT * FROM sources ORDER BY department, id")
-    return db.q("SELECT * FROM sources WHERE department=? ORDER BY id", (user["department"],))
+    return db.q("SELECT * FROM sources WHERE owner_id=? ORDER BY id", (user["id"],))
+
+
+def migrate_private():
+    """Eski (bo'lim bo'yicha ko'rinadigan) xotira bo'laklarini egasiga shaxsiy qiladi."""
+    for s in db.q("SELECT id, owner_id FROM sources"):
+        db.run("UPDATE chunks SET user_id=?, department='' WHERE kind='doc' AND ref=? AND user_id IS NULL", (s["owner_id"], f"src{s['id']}"))
 
 
 def public(src: dict) -> dict:
@@ -388,7 +395,9 @@ def public(src: dict) -> dict:
         safe["header_value"] = "••••"
     if src["kind"] == "erp":
         safe["endpoints"] = [e["label"] for e in cfg.get("endpoints", [])]
-    return {**{k: src[k] for k in ("id", "department", "kind", "name", "status", "error", "rows", "last_sync", "created_at")},
+    owner = db.one("SELECT name FROM users WHERE id=?", (src["owner_id"],)) or {}
+    return {"owner": owner.get("name", ""),
+            **{k: src[k] for k in ("id", "department", "kind", "name", "status", "error", "rows", "last_sync", "created_at")},
             "config": safe, "tables": db.jload(src["tables"], [])}
 
 

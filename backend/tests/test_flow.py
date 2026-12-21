@@ -62,7 +62,10 @@ with TestClient(app) as c:
     s, r = call("POST", "/api/sources", jasur, data={"kind": "file", "name": "Sotuv"}, files={"file": ("sotuv.csv", csvb, "text/csv")})
     assert s == 200 and r["source"]["status"] == "ok" and r["source"]["rows"] == 2, r
     assert len(call("GET", "/api/sources", jasur)[1]["sources"]) == 1 and call("GET", "/api/sources", parvina)[1]["sources"] == []
-    assert len(call("GET", "/api/sources", boss)[1]["sources"]) == 1
+    assert call("GET", "/api/sources", boss)[1]["sources"] == [] and len(call("GET", "/api/sources", adm)[1]["sources"]) == 1   # manba shaxsiy
+    from app import sources as _src
+    assert "error" in _src.sql_query({"id": 2, "role": "boss", "department": ""}, "select count(*) from src1_1")       # rahbar AI'si ham o'qiy olmaydi
+    assert _src.sql_query({"id": 3, "role": "head", "department": "Marketing"}, "select count(*) from src1_1")["rows"] == [[2]]
     sid = r["source"]["id"]
     assert call("DELETE", f"/api/sources/{sid}", parvina)[0] == 404
     # 7) chat tarixi, xotira, sozlamalar

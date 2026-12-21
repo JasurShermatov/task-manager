@@ -513,9 +513,8 @@ def sources_get(c):
 @api("boss", "head", "admin")
 def sources_post(c):
     u, d = c["user"], c["data"]
-    dept = u["department"] if u["role"] == "head" else str(d.get("department", "")).strip()
-    if not dept:
-        raise ApiError("Bo'lim tanlang")
+    # manba shaxsiy: faqat ulagan odam ko'radi; "department" faqat yorliq
+    dept = u["department"] if u["role"] == "head" else ("Rahbariyat" if u["role"] == "boss" else "Administrator")
     kind = str(d.get("kind", ""))
     name = str(d.get("name", "")).strip()
     cfg = {}
@@ -551,8 +550,8 @@ def sources_post(c):
         name = name or f["name"]
     else:
         raise ApiError("Manba turi noto'g'ri")
-    if len(sources.visible({"role": "head", "department": dept})) >= 30:
-        raise ApiError("Bir bo'limga 30 tadan ko'p manba ulab bo'lmaydi")
+    if db.one("SELECT COUNT(*) n FROM sources WHERE owner_id=?", (u["id"],))["n"] >= 30:
+        raise ApiError("30 tadan ko'p manba ulab bo'lmaydi")
     sid = db.run("INSERT INTO sources(department,owner_id,kind,name,config,created_at) VALUES(?,?,?,?,?,?)",
                  (dept, u["id"], kind, name or kind, json.dumps(cfg), db.now()))
     if kind == "erp" and not config.MOCK_LLM:
@@ -580,7 +579,7 @@ def erp_discover(c):
 
 def _own_source(c):
     s = db.one("SELECT * FROM sources WHERE id=?", (int(c["path"]["id"]),))
-    if not s or (c["user"]["role"] == "head" and s["department"] != c["user"]["department"]):
+    if not s or (c["user"]["role"] != "admin" and s["owner_id"] != c["user"]["id"]):
         raise ApiError("Topilmadi", 404)
     return s
 
@@ -642,6 +641,7 @@ async def health(request):
 async def lifespan(app):
     db.init()
     auth.ensure_admin()
+    sources.migrate_private()
     memory.start_worker()
     threading.Thread(target=_background, daemon=True).start()
     yield
