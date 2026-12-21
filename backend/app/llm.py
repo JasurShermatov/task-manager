@@ -53,7 +53,7 @@ def call(messages, system="", tools=None, model=None, max_tokens=4096, tool_choi
     model = resolve_model(model)
     if provider() == "openai":
         return _call_openai(messages, system, tools, model, max_tokens, tool_choice, user_id)
-    key = db.setting("anthropic_api_key")
+    key = "".join(ch for ch in db.setting("anthropic_api_key") if 33 <= ord(ch) < 127)
     if not key:
         raise LLMError("Claude API kaliti kiritilmagan. Admin → Sozlamalar bo'limida kiriting.")
     body = {"model": model, "max_tokens": max_tokens, "messages": messages}
@@ -138,7 +138,7 @@ def _to_openai(messages, system):
 
 
 def _call_openai(messages, system, tools, model, max_tokens, tool_choice, user_id):
-    key = db.setting("openai_api_key")
+    key = "".join(ch for ch in db.setting("openai_api_key") if 33 <= ord(ch) < 127)
     if not key:
         raise LLMError("OpenAI API kaliti kiritilmagan. Admin → Sozlamalar bo'limida kiriting.")
     # fikrlaydigan modellarda bu chegara ichki mulohazani ham o'z ichiga oladi — shuning uchun kengroq

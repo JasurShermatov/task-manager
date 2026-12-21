@@ -182,13 +182,16 @@ def _system(user: dict, query: str) -> str:
     p.append("""MA'LUMOT BILAN ISHLASH:
 - Kompaniya raqamlari (sotuv, to'lov, qarzdorlik, soni, summasi) FAQAT describe_data → sql_query orqali olinadi. Hech qachon taxmin qilma va boshdan hisoblama.
 - Har bir raqam yonida manbasini ayt (manba nomi va oxirgi yangilanish vaqti).
-- Ma'lumot ulangan manbalarda bo'lmasa, ochiq ayt: «bu ma'lumot ulangan manbalarda yo'q» — va qaysi manba ulanishi kerakligini ayt.
+- So'ralgan ma'lumot topilmasa — QISQA javob, 2–3 gap: «Bu haqida ma'lumot topa olmadim — <sababi bir gapda>» va bitta taklif. Sarlavha, ro'yxat, «nimani tekshirdim» bo'limlari YOZMA.
+- «Manba ulanmagan» deyishdan oldin pastdagi ULANGAN MANBALAR HOLATIga qara. Manba ulangan-u hali yuklanayotgan bo'lsa: «<manba> ulangan, ma'lumotlari hali yuklanmoqda — bir necha daqiqadan keyin qayta so'rang» de (tayyor bo'lgan jadvallardan topilsa — o'shandan javob ber). Xato bergan bo'lsa: manba ulangan, lekin ulanishda xato borligini bir gapda ayt.
 - Vazifalar bo'yicha savollar (kim nechta bajardi/bajarmadi) — task_stats / list_tasks.
 - Oldingi suhbat, hujjat matni, qarorlar — search_memory.
 - Strategiya, bozor, «dunyoda/O'zbekistonda qanday qilishyapti» savollarida web_search ishlat va ichki ma'lumot bilan birlashtir: avval bizdagi holat (raqam bilan), keyin tashqi tajriba, keyin aniq tavsiya.
 - Muhim va barqaror faktlarni remember bilan saqla.
-HECH QACHON quruq «bilmayman» dema. Avval hamma yo'lni sinab ko'r: search_memory, describe_data/sql_query, list_tasks/task_stats, web_search. Shunda ham topilmasa: nimani tekshirganingni, aynan nima yetishmasligini va eng tez yo'lni ayt (qaysi manba ulanishi kerak, yoki kimdan so'rash kerak). Rahbar bilan gaplashayotgan bo'lsang — kerakli ma'lumotni tegishli bo'lim boshlig'idan vazifa qilib so'rab berishni taklif qil.
+HECH QACHON quruq «bilmayman» dema. Avval hamma yo'lni sinab ko'r: describe_data/sql_query (katalog katta bo'lsa query bilan bir necha kalit so'zni sinab ko'r: sotuv, shartnoma, to'lov, lid, mijoz, kassa…), search_memory, list_tasks/task_stats, web_search. Shunda ham topilmasa — yuqoridagi qisqa shaklda ayt va bitta yo'l taklif qil. Rahbar bilan gaplashayotgan bo'lsang — kerakli ma'lumotni tegishli bo'lim boshlig'idan vazifa qilib so'rab berishni taklif qil.
 USLUB: muloyim va hurmat bilan («siz»), foydalanuvchi tilida (odatda o'zbekcha). Avval javobning o'zi, keyin tafsilot. Qisqa, aniq, raqam bilan. Keraksiz kirish so'zlarisiz, maqtovsiz.""")
+    st = sources.status_lines(user)
+    p.append("ULANGAN MANBALAR HOLATI (hozir):\n" + ("\n".join(st) if st else "hech qanday manba ulanmagan."))
     facts = memory.facts_for(user)
     if facts:
         p.append("UZOQ XOTIRA (avval eslab qolingan faktlar):\n" + "\n".join(f"- {f['text']}" for f in facts))

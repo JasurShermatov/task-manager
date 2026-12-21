@@ -170,6 +170,11 @@ export default function Chat({ user, initialText }) {
     return () => clearInterval(t);
   }, [thinking]);
 
+  // «oldingi javob tayyorlanmoqda» ogohlantirishi javob kelgach o'zi yo'qoladi
+  useEffect(() => {
+    if (!thinking) setErr((e) => (e && e.includes("tayyorlanmoqda") ? "" : e));
+  }, [thinking, messages]);
+
   // chiqishda mikrofonni bo'shatish
   useEffect(() => () => {
     const r = rec.current;

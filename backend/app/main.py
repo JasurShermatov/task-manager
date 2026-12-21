@@ -230,7 +230,21 @@ def _mask(v):
     return ("••••" + v[-4:]) if v else ""
 
 
+def _clean_key(v: str) -> str:
+    """API kalit faqat oddiy belgilardan iborat. Nusxalashda qo'shilib qolgan ko'rinmas belgi, emoji va bo'shliqlar olib tashlanadi
+    (aks holda so'rov sarlavhasi yuborilmay, «latin-1 codec» xatosi chiqadi)."""
+    return "".join(ch for ch in (v or "") if 33 <= ord(ch) < 127)
+
+
 def _fix_keys():
+    for k in config.SECRET_KEYS:      # avval saqlangan kalitlarni tozalaymiz
+        r = db.one("SELECT value FROM settings WHERE key=?", (k,))
+        if r and r["value"] and r["value"] != _clean_key(r["value"]):
+            db.run("UPDATE settings SET value=? WHERE key=?", (_clean_key(r["value"]), k))
+    _fix_keys_move()
+
+
+def _fix_keys_move():
     """Kalit noto'g'ri maydonga qo'yilgan bo'lsa o'zi to'g'rilaydi: Claude kaliti (sk-ant-…) OpenAI maydonida bo'lsa — Claude'ga
     ko'chiradi va provayderni Claude qiladi; aksincha bo'lsa — OpenAI'ga."""
     raw = lambda k: (db.one("SELECT value FROM settings WHERE key=?", (k,)) or {}).get("value") or ""
@@ -270,6 +284,10 @@ def settings_put(c):
             continue
         if k in config.SECRET_KEYS and (v.startswith("••••") or v == ""):
             continue   # o'zgartirilmagan
+        if k in config.SECRET_KEYS:
+            v = _clean_key(v)
+            if not v:
+                continue
         db.set_setting(k, v)
     _fix_keys()
     if memory.model_name() != before:
@@ -319,9 +337,9 @@ def file_get(c):
 
 @api()
 def transcribe(c):
-    key = db.setting("openai_api_key")
+    key = _clean_key(db.setting("openai_api_key"))
     if not key:
-        raise ApiError("Ovozni matnga o'tkazish uchun OpenAI kaliti kerak (Admin → Sozlamalar)")
+        raise ApiError("Ovozli xabar uchun OpenAI kaliti kerak — hozir kiritilmagan. Matn bilan yozing yoki admin Sozlamalar'da OpenAI kalitini kiritsin.")
     if not c["uploads"]:
         raise ApiError("Audio yo'q")
     name, mime, raw = c["uploads"][0]
@@ -637,7 +655,7 @@ def _own_source(c):
 def source_sync(c):
     src = _own_source(c)
     if src["kind"] == "erp" and not config.MOCK_LLM:
-        if src["status"] != "syncing":
+        if src["id"] not in sources._running:
             db.run("UPDATE sources SET status='syncing' WHERE id=?", (src["id"],))
             threading.Thread(target=sources.sync, args=(src["id"],), daemon=True).start()
         return {"source": sources.public(db.one("SELECT * FROM sources WHERE id=?", (src["id"],)))}
@@ -662,7 +680,26 @@ def fact_delete(c):
 
 
 # ---------------- fon ishlari ----------------
+def _sync_sources():
+    for s in db.q("SELECT id, kind, config, last_sync, status FROM sources WHERE kind IN ('gsheet','api','erp')"):
+        try:
+            if s["kind"] == "erp":
+                if s["id"] in sources._running:
+                    continue
+                n = len((db.jload(s["config"], {}) or {}).get("endpoints", []))
+                # «yuklanmoqda»da qolib ketgan manba (server qayta ishga tushgan) — shu yerda davom ettiriladi
+                if s["status"] != "syncing" and n > 30 and sources._age(s["last_sync"]) < 600:
+                    continue
+            sources.sync(s["id"])
+        except Exception as e:
+            print("[manba] xato:", s["id"], repr(e)[:200])
+
+
+_sync_thread = None
+
+
 def _background():
+    global _sync_thread
     last_sync = 0.0
     while True:
         try:
@@ -671,12 +708,9 @@ def _background():
             every = max(int(db.setting("source_sync_minutes", "15") or 15), 1) * 60
             if time.time() - last_sync > every:
                 last_sync = time.time()
-                for s in db.q("SELECT id, kind, config, last_sync, status FROM sources WHERE kind IN ('gsheet','api','erp')"):
-                    if s["kind"] == "erp":
-                        n = len((db.jload(s["config"], {}) or {}).get("endpoints", []))
-                        if s["status"] == "syncing" or (n > 30 and sources._age(s["last_sync"]) < 600):
-                            continue
-                    sources.sync(s["id"])
+                if not (_sync_thread and _sync_thread.is_alive()):      # manbalar alohida oqimda: uzoq yuklanish muddat nazoratini to'xtatmaydi
+                    _sync_thread = threading.Thread(target=_sync_sources, daemon=True)
+                    _sync_thread.start()
         except Exception as e:
             print("[fon] xato:", repr(e)[:200])
         time.sleep(30)

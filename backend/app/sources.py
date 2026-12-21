@@ -193,6 +193,8 @@ def _flat(d, prefix=""):
 # ---------- sinxronlash ----------
 ERP_WORKERS = 6
 _erp_lock = threading.Lock()
+_running = set()          # hozir to'liq yuklanayotgan ERP manbalari (id)
+_run_lock = threading.Lock()
 
 
 def _age(ts) -> float:
@@ -205,11 +207,34 @@ def _age(ts) -> float:
 def _sync_erp(src: dict, only=None):
     """ERP manbasi: har ro'yxat alohida jadval. only — faqat shu jadvallarni yangilash (AI so'rov paytida)."""
     sid = src["id"]
+    with _run_lock:
+        if sid in _running:              # to'liq yuklanish ketyapti — ustiga yozmaymiz
+            return src
+        if only is None:
+            _running.add(sid)
+    try:
+        return _sync_erp_run(src, only)
+    finally:
+        if only is None:
+            _running.discard(sid)
+
+
+def _sync_erp_run(src: dict, only=None):
+    sid = src["id"]
     cfg = db.jload(src["config"], {})
     old = {t.get("path"): t for t in db.jload(src["tables"], []) if t.get("path")}
-    base, eps = cfg["base_url"], cfg.get("endpoints", [])
-    box = [erp.login(base, cfg["recipe"], cfg["login"], vault.dec(cfg.get("password", "")))]
+    eps = cfg.get("endpoints", [])
+    try:
+        base = cfg["base_url"]
+        box = [erp.login(base, cfg["recipe"], cfg["login"], vault.dec(cfg.get("password", "")))]
+    except Exception as e:               # ERP'ga kirib bo'lmadi — holat «xato» bo'ladi, «yuklanmoqda»da qotib qolmaydi
+        if only is None:
+            db.run("UPDATE sources SET status='error', error=?, last_sync=? WHERE id=?", ("ERP'ga kirib bo'lmadi: " + str(e)[:400], db.now(), sid))
+        return db.one("SELECT * FROM sources WHERE id=?", (sid,))
     stamp = db.now()
+    first = only is None and (src["status"] == "syncing" or not old)   # birinchi yuklanish: tayyor bo'lgan jadvallar darhol ko'rinadi
+    if first:
+        db.run("UPDATE sources SET status='syncing', error=? WHERE id=?", (f"Yuklanmoqda: 0/{len(eps)} ro'yxat", sid))
 
     def one(item):
         idx, ep = item
@@ -249,8 +274,15 @@ def _sync_erp(src: dict, only=None):
             return prev, f"{ep['label']}: {str(e)[:100]}"
 
     try:
+        results, flushed = [], time.time()
         with ThreadPoolExecutor(ERP_WORKERS) as ex:
-            results = list(ex.map(one, list(enumerate(eps))))
+            for res in ex.map(one, list(enumerate(eps))):
+                results.append(res)
+                if first and len(results) < len(eps) and time.time() - flushed > 8:
+                    flushed = time.time()
+                    part = [t for t, _ in results if t]
+                    db.run("UPDATE sources SET status='syncing', error=?, tables=?, rows=? WHERE id=?",
+                           (f"Yuklanmoqda: {len(results)}/{len(eps)} ro'yxat", json.dumps(part, ensure_ascii=False), sum(t["rows"] for t in part), sid))
         tables = [t for t, _ in results if t]
         warns = [w for _, w in results if w]
         if not tables:
@@ -409,6 +441,23 @@ def public(src: dict) -> dict:
             "config": safe, "tables": db.jload(src["tables"], [])}
 
 
+def status_lines(user: dict):
+    """AI ko'rsatmasiga: qaysi manbalar ulangan va holati qanday (ulangan-u, lekin hali yuklanayotgan yoki xato bergan manba «yo'q» deb aytilmasin)."""
+    owners = {u["id"]: u["name"] for u in db.q("SELECT id, name FROM users")}
+    kinds = {"erp": "ERP", "gsheet": "Google Sheets", "api": "API", "file": "fayl"}
+    out = []
+    for s in readable(user):
+        n = len(db.jload(s["tables"], []))
+        if s["status"] == "syncing":
+            st = f"HALI YUKLANMOQDA ({s['error'] or 'boshlandi'}); hozircha {n} ta jadval tayyor"
+        elif s["status"] == "error":
+            st = "XATO: " + (s["error"] or "noma'lum")[:200]
+        else:
+            st = f"tayyor, {n} ta jadval, {s['rows'] or 0} qator, oxirgi yangilanish {clock_fmt(s['last_sync'])}"
+        out.append(f"- «{s['name']}» ({kinds.get(s['kind'], s['kind'])}; {s['department'] or 'bo`limsiz'}; ulagan: {owners.get(s['owner_id'], '—')}) — {st}")
+    return out
+
+
 # ---------- AI uchun: jadvallar ro'yxati va faqat-o'qish SQL ----------
 def allowed_tables(user: dict):
     out = {}
@@ -426,7 +475,8 @@ def describe_data(user: dict, tables=None, query: str = "", department: str = ""
     """Jadvallar haqida. Kam bo'lsa — to'liq (ustun + namuna). Ko'p bo'lsa — katalog yoki manbalar xulosasi; keyin toraytiriladi."""
     tabs = allowed_tables(user)
     if not tabs:
-        return {"tables": [], "note": "Ulangan jadvalli manba yo'q."}
+        st = status_lines(user)
+        return {"tables": [], "note": ("Hozircha o'qiladigan jadval yo'q. Manbalar holati:\n" + "\n".join(st)) if st else "Hech qanday manba ulanmagan."}
     dep = (department or "").strip().lower()
     if dep:
         tabs = {n: t for n, t in tabs.items() if dep in (t["department"] or "").lower()}
