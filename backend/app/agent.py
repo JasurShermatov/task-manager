@@ -50,8 +50,11 @@ def _tools(user: dict):
              "kinds": {"type": "array", "items": {"type": "string", "enum": ["doc", "msg", "task", "fact"]}}},
              "required": ["query"]}},
         {"name": "describe_data",
-         "description": "Ulangan manbalardagi jadvallar ro'yxati: nomi, ustunlari, namunaviy qatorlar. sql_query'dan OLDIN chaqir.",
-         "input_schema": {"type": "object", "properties": {}}},
+         "description": "Ulangan manbalardagi jadvallar: nomi, ustunlari, namunaviy qatorlar. sql_query'dan OLDIN chaqir. "
+                        "Jadvallar ko'p bo'lsa avval katalog (nom va qatorlar soni) qaytadi — keyin keraklilarini tables=[...] bilan so'ra.",
+         "input_schema": {"type": "object", "properties": {
+             "tables": {"type": "array", "items": {"type": "string"}, "description": "Tafsiloti kerak jadval nomlari (15 tagacha)"},
+             "query": {"type": "string", "description": "Katalogni toraytirish uchun kalit so'z (masalan: sotuv, to'lov, lead)"}}}},
         {"name": "sql_query",
          "description": "Ulangan jadvallar ustida faqat-o'qish SQLite SELECT. Har qanday son, yig'indi, sanash, "
                         "taqqoslash SHU orqali hisoblanadi — hech qachon boshdan hisoblama.",
@@ -108,9 +111,10 @@ def _execute(user: dict, created: list, file_ids=None):
             return {"results": [{"tur": r["kind"], "sarlavha": r["title"], "bolim": r["department"],
                                  "sana": clock.fmt_local(r["created_at"]), "matn": r["text"][:1500]} for r in rows]}
         if name == "describe_data":
-            sources.refresh_stale(user)     # jonli manbalar eskirgan bo'lsa shu yerda yangilanadi
-            return sources.describe_data(user)
+            sources.refresh_stale(user)     # Sheets/API manbalari eskirgan bo'lsa shu yerda yangilanadi
+            return sources.describe_data(user, inp.get("tables"), inp.get("query") or "")
         if name == "sql_query":
+            sources.refresh_for_sql(user, inp.get("sql", ""))   # ERP jadvallari so'rov oldidan yangilanadi
             return sources.sql_query(user, inp.get("sql", ""))
         if name == "remember":
             fid = memory.remember(user, inp.get("text", ""), inp.get("scope") or "user")

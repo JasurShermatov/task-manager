@@ -531,13 +531,14 @@ def sources_post(c):
     elif kind == "erp":
         base = erp.norm_base(str(d.get("base_url", "")))
         lg, pw = str(d.get("login", "")).strip(), str(d.get("password", ""))
-        paths = [str(x) for x in (d.get("paths") or [])][:25]
-        if not lg or not pw or not paths:
+        take_all = bool(d.get("all"))
+        paths = [str(x) for x in (d.get("paths") or [])]
+        if not lg or not pw or not (paths or take_all):
             raise ApiError("ERP login, parol va kamida bitta ro'yxat tanlang")
         spec = erp.load_spec(base)
         recipe = erp.login_recipe(spec, base)
         erp.login(base, recipe, lg, pw)                     # noto'g'ri parol bo'lsa shu yerda to'xtaydi
-        eps = [e for e in erp.endpoints(spec) if e["path"] in set(paths)]
+        eps = [e for e in erp.endpoints(spec) if take_all or e["path"] in set(paths)]
         if not eps:
             raise ApiError("Tanlangan ro'yxatlar ERP API'da topilmadi")
         cfg = {"base_url": base, "login": lg, "password": vault.enc(pw), "recipe": recipe, "endpoints": eps}
@@ -554,6 +555,11 @@ def sources_post(c):
         raise ApiError("Bir bo'limga 30 tadan ko'p manba ulab bo'lmaydi")
     sid = db.run("INSERT INTO sources(department,owner_id,kind,name,config,created_at) VALUES(?,?,?,?,?,?)",
                  (dept, u["id"], kind, name or kind, json.dumps(cfg), db.now()))
+    if kind == "erp" and not config.MOCK_LLM:
+        # ko'p ro'yxatli ERP bir necha daqiqa olishi mumkin — fonda yuklanadi, sahifa holatni o'zi yangilab turadi
+        db.run("UPDATE sources SET status='syncing' WHERE id=?", (sid,))
+        threading.Thread(target=sources.sync, args=(sid,), daemon=True).start()
+        return {"source": sources.public(db.one("SELECT * FROM sources WHERE id=?", (sid,)))}
     return {"source": sources.public(sources.sync(sid))}
 
 
@@ -581,7 +587,13 @@ def _own_source(c):
 
 @api("boss", "head", "admin")
 def source_sync(c):
-    return {"source": sources.public(sources.sync(_own_source(c)["id"]))}
+    src = _own_source(c)
+    if src["kind"] == "erp" and not config.MOCK_LLM:
+        if src["status"] != "syncing":
+            db.run("UPDATE sources SET status='syncing' WHERE id=?", (src["id"],))
+            threading.Thread(target=sources.sync, args=(src["id"],), daemon=True).start()
+        return {"source": sources.public(db.one("SELECT * FROM sources WHERE id=?", (src["id"],)))}
+    return {"source": sources.public(sources.sync(src["id"]))}
 
 
 @api("boss", "head", "admin")
@@ -611,7 +623,11 @@ def _background():
             every = max(int(db.setting("source_sync_minutes", "15") or 15), 1) * 60
             if time.time() - last_sync > every:
                 last_sync = time.time()
-                for s in db.q("SELECT id FROM sources WHERE kind IN ('gsheet','api','erp')"):
+                for s in db.q("SELECT id, kind, config, last_sync, status FROM sources WHERE kind IN ('gsheet','api','erp')"):
+                    if s["kind"] == "erp":
+                        n = len((db.jload(s["config"], {}) or {}).get("endpoints", []))
+                        if s["status"] == "syncing" or (n > 30 and sources._age(s["last_sync"]) < 600):
+                            continue
                     sources.sync(s["id"])
         except Exception as e:
             print("[fon] xato:", repr(e)[:200])

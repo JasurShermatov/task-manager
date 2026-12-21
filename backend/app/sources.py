@@ -7,7 +7,9 @@ Har bir manba ikki joyga tushadi:
 import csv
 import hashlib
 import io
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import sqlite3
@@ -189,10 +191,94 @@ def _flat(d, prefix=""):
 
 
 # ---------- sinxronlash ----------
+ERP_WORKERS = 6
+_erp_lock = threading.Lock()
+
+
+def _age(ts) -> float:
+    try:
+        return (db.parse(db.now()) - db.parse(ts)).total_seconds() if ts else 1e9
+    except Exception:
+        return 1e9
+
+
+def _sync_erp(src: dict, only=None):
+    """ERP manbasi: har ro'yxat alohida jadval. only — faqat shu jadvallarni yangilash (AI so'rov paytida)."""
+    sid = src["id"]
+    cfg = db.jload(src["config"], {})
+    old = {t.get("path"): t for t in db.jload(src["tables"], []) if t.get("path")}
+    base, eps = cfg["base_url"], cfg.get("endpoints", [])
+    box = [erp.login(base, cfg["recipe"], cfg["login"], vault.dec(cfg.get("password", "")))]
+    stamp = db.now()
+
+    def one(item):
+        idx, ep = item
+        prev = old.get(ep["path"])
+        if only is not None and (not prev or prev["table"] not in only):
+            return prev, None
+        try:
+            try:
+                recs, raw = erp.fetch_all(base, box[0], ep, _find_records)
+            except PermissionError:          # token eskirdi — qayta kiramiz
+                with _erp_lock:
+                    box[0] = erp.login(base, cfg["recipe"], cfg["login"], vault.dec(cfg.get("password", "")))
+                recs, raw = erp.fetch_all(base, box[0], ep, _find_records)
+            if recs is None and isinstance(raw, dict):
+                recs = [raw]                 # ro'yxat emas — bitta umumiy ko'rsatkichlar obyekti
+            flat = [_flat(x) for x in (recs or []) if isinstance(x, dict)]
+            cols = []
+            for x in flat:
+                for k in x:
+                    if k not in cols:
+                        cols.append(k)
+            if not flat or not cols:
+                if prev:
+                    _drop_tables(sid, [prev])
+                return None, None
+            rows = [cols] + [[x.get(c, "") for c in cols] for x in flat]
+            digest = hashlib.sha1(json.dumps(rows, ensure_ascii=False, default=str).encode()).hexdigest()
+            if prev and prev.get("digest") == digest:
+                return {**prev, "synced": stamp}, None
+            header, body = _clean_rows(rows)
+            if not header or not body:
+                return None, None
+            t = _store_table(sid, idx + 1, ep["label"], header, body)
+            t.update(digest=digest, synced=stamp, path=ep["path"], tag=ep.get("tag", ""))
+            return t, None
+        except Exception as e:
+            return prev, f"{ep['label']}: {str(e)[:100]}"
+
+    try:
+        with ThreadPoolExecutor(ERP_WORKERS) as ex:
+            results = list(ex.map(one, list(enumerate(eps))))
+        tables = [t for t, _ in results if t]
+        warns = [w for _, w in results if w]
+        if not tables:
+            raise ValueError("; ".join(warns)[:480] or "ERP'dan ma'lumot kelmadi")
+        note = (f"{len(warns)} ta ro'yxat o'qilmadi (masalan: " + "; ".join(warns[:3])[:380] + ")") if warns else ""
+        # xotiraga faqat katalog tushadi (qaysi jadvalda nima bor) — qatorlar SQL orqali o'qiladi
+        cat = hashlib.sha1(json.dumps([(t["table"], t["label"], t["columns"]) for t in tables], ensure_ascii=False).encode()).hexdigest()
+        if db.setting(f"src_hash_{sid}") != cat:
+            memory.delete_ref("doc", f"src{sid}")
+            for t in tables:
+                memory.add("doc", f"ERP jadvali «{t['label']}» ({t.get('tag', '')}) — SQL jadval nomi {t['table']}. Ustunlar: " + ", ".join(t["columns"][:60]),
+                           ref=f"src{sid}", department=src["department"], title=f"{src['name']} — {t['label']}", split=False)
+            db.set_setting(f"src_hash_{sid}", cat)
+        fields = "status='ok', error=?, tables=?, rows=?" + ("" if only is not None else ", last_sync=?")
+        args = [note, json.dumps(tables, ensure_ascii=False), sum(t["rows"] for t in tables)] + ([] if only is not None else [stamp])
+        db.run(f"UPDATE sources SET {fields} WHERE id=?", args + [sid])
+    except Exception as e:
+        if only is None:
+            db.run("UPDATE sources SET status='error', error=?, last_sync=? WHERE id=?", (str(e)[:500], db.now(), sid))
+    return db.one("SELECT * FROM sources WHERE id=?", (sid,))
+
+
 def sync(sid: int):
     src = db.one("SELECT * FROM sources WHERE id=?", (sid,))
     if not src:
         return None
+    if src["kind"] == "erp":
+        return _sync_erp(src)
     cfg = db.jload(src["config"], {})
     old_tables = db.jload(src["tables"], [])
     try:
@@ -227,32 +313,6 @@ def sync(sid: int):
                 sheets = [("api", [cols] + [[x.get(c, "") for c in cols] for x in flat])]
             else:
                 texts.append((src["name"], json.dumps(data, ensure_ascii=False, indent=1) if data is not None else r.text))
-        elif src["kind"] == "erp":
-            base, user, pw = cfg["base_url"], cfg["login"], vault.dec(cfg.get("password", ""))
-            token = erp.login(base, cfg["recipe"], user, pw)
-            for ep in cfg.get("endpoints", []):
-                try:
-                    try:
-                        recs, raw = erp.fetch_all(base, token, ep, _find_records)
-                    except PermissionError:      # token eskirdi — qayta kiramiz
-                        token = erp.login(base, cfg["recipe"], user, pw)
-                        recs, raw = erp.fetch_all(base, token, ep, _find_records)
-                    if recs is None and isinstance(raw, dict):
-                        recs = [raw]             # ro'yxat emas, bitta umumiy ko'rsatkichlar obyekti
-                    if not recs:
-                        continue
-                    flat = [_flat(x) for x in recs if isinstance(x, dict)]
-                    cols = []
-                    for x in flat:
-                        for k in x:
-                            if k not in cols:
-                                cols.append(k)
-                    if cols:
-                        sheets.append((ep["label"], [cols] + [[x.get(c, "") for c in cols] for x in flat]))
-                except Exception as e:
-                    warnings.append(f"{ep['label']}: {str(e)[:120]}")
-            if not sheets and warnings:
-                raise ValueError("; ".join(warnings)[:480])
         elif src["kind"] == "file":
             f = db.one("SELECT * FROM files WHERE id=?", (cfg.get("file_id"),))
             if not f:
@@ -336,31 +396,61 @@ def public(src: dict) -> dict:
 def allowed_tables(user: dict):
     out = {}
     for s in visible(user):
-        if s["status"] != "ok":
+        if s["status"] not in ("ok", "syncing"):
             continue
         for t in db.jload(s["tables"], []):
-            out[t["table"]] = {**t, "source": s["name"], "department": s["department"], "last_sync": s["last_sync"]}
+            out[t["table"]] = {**t, "source": s["name"], "source_id": s["id"], "kind": s["kind"], "department": s["department"],
+                               "last_sync": t.get("synced") or s["last_sync"]}
     return out
 
 
-def describe_data(user: dict):
+def describe_data(user: dict, tables=None, query: str = ""):
+    """Jadvallar haqida. Kam bo'lsa — to'liq (ustun + namuna). Ko'p bo'lsa — avval katalog, keyin tables=[...] bilan tafsilot."""
     tabs = allowed_tables(user)
     if not tabs:
         return {"tables": [], "note": "Ulangan jadvalli manba yo'q."}
+    q = (query or "").strip().lower()
+    if q:
+        tabs = {n: t for n, t in tabs.items() if q in f"{n} {t['label']} {t.get('tag', '')} {t.get('path', '')} {' '.join(t['columns'])}".lower()}
+    want = [str(x) for x in (tables or []) if str(x) in tabs][:15]
+    if not want and len(tabs) > 25:
+        return {"catalog": [{"table": n, "nom": t["label"], "guruh": t.get("tag", ""), "bolim": t["department"], "qatorlar": t["rows"]}
+                            for n, t in tabs.items()],
+                "note": f"{len(tabs)} ta jadval bor. Ustunlar va namunaviy qatorlar uchun keraklilarini describe_data(tables=[...]) bilan so'rang "
+                        "(bir martada 15 tagacha), yoki describe_data(query='kalit so'z') bilan toraytiring."}
+    names = want or list(tabs)
     c = data_conn()
     out = []
     try:
-        for name, t in tabs.items():
+        for name in names:
+            t = tabs[name]
             try:
                 sample = c.execute(f'SELECT * FROM "{name}" LIMIT 3').fetchall()
             except Exception:
                 sample = []
             out.append({"table": name, "manba": t["source"], "varaq": t["label"], "bolim": t["department"],
                         "qatorlar": t["rows"], "ustunlar": t["columns"], "namuna": [list(r) for r in sample],
-                        "oxirgi_yangilanish": t["last_sync"]})
+                        "oxirgi_yangilanish": clock_fmt(t["last_sync"])})
     finally:
         c.close()
     return {"tables": out}
+
+
+def clock_fmt(ts):
+    from . import clock
+    return clock.fmt_local(ts) if ts else ""
+
+
+def refresh_for_sql(user: dict, sql: str, max_age: int = 60):
+    """SQL so'rovda ishlatilayotgan ERP jadvallari eskirgan bo'lsa — aynan o'shalarni so'rov oldidan yangilaydi."""
+    need = {}
+    for name, t in allowed_tables(user).items():
+        if t.get("kind") == "erp" and name in (sql or "") and _age(t.get("synced")) > max_age:
+            need.setdefault(t["source_id"], set()).add(name)
+    for sid, names in need.items():
+        src = db.one("SELECT * FROM sources WHERE id=?", (sid,))
+        if src:
+            _sync_erp(src, only=names)
 
 
 def sql_query(user: dict, sql: str, limit: int = 200):
@@ -396,7 +486,7 @@ def refresh_stale(user: dict, max_age: int = 90, budget: float = 25.0):
     """AI savol berayotgan paytda jonli manbalarni (ERP, API, Sheets) yangilab oladi — javobdagi raqam shu daqiqaniki bo'lsin."""
     start = time.time()
     for s in visible(user):
-        if s["kind"] not in ("erp", "api", "gsheet") or time.time() - start > budget:
+        if s["kind"] not in ("api", "gsheet") or time.time() - start > budget:
             continue
         try:
             age = (db.parse(db.now()) - db.parse(s["last_sync"])).total_seconds() if s["last_sync"] else 1e9
