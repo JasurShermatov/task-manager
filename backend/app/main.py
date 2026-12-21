@@ -230,6 +230,21 @@ def _mask(v):
     return ("••••" + v[-4:]) if v else ""
 
 
+def _fix_keys():
+    """Kalit noto'g'ri maydonga qo'yilgan bo'lsa o'zi to'g'rilaydi: Claude kaliti (sk-ant-…) OpenAI maydonida bo'lsa — Claude'ga
+    ko'chiradi va provayderni Claude qiladi; aksincha bo'lsa — OpenAI'ga."""
+    raw = lambda k: (db.one("SELECT value FROM settings WHERE key=?", (k,)) or {}).get("value") or ""
+    oa, an = raw("openai_api_key"), raw("anthropic_api_key")
+    if oa.startswith("sk-ant-"):
+        db.set_setting("anthropic_api_key", oa)
+        db.run("UPDATE settings SET value='' WHERE key='openai_api_key'")
+        db.set_setting("llm_provider", "anthropic")
+    elif an and an.startswith("sk-") and not an.startswith("sk-ant-"):
+        db.set_setting("openai_api_key", an)
+        db.run("UPDATE settings SET value='' WHERE key='anthropic_api_key'")
+        db.set_setting("llm_provider", "openai")
+
+
 @api("admin")
 def settings_get(c):
     out = {k: db.setting(k) for k in EDITABLE}
@@ -250,9 +265,13 @@ def settings_put(c):
         if k not in EDITABLE:
             continue
         v = str(v).strip()
+        if k in config.SECRET_KEYS and v == "__clear__":
+            db.run("UPDATE settings SET value='' WHERE key=?", (k,))     # kalitni o'chirish
+            continue
         if k in config.SECRET_KEYS and (v.startswith("••••") or v == ""):
             continue   # o'zgartirilmagan
         db.set_setting(k, v)
+    _fix_keys()
     if memory.model_name() != before:
         memory.reindex_all()
     return {"ok": True}
@@ -672,6 +691,7 @@ async def lifespan(app):
     db.init()
     auth.ensure_admin()
     sources.migrate_private()
+    _fix_keys()
     memory.start_worker()
     threading.Thread(target=_background, daemon=True).start()
     yield

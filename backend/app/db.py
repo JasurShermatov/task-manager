@@ -113,6 +113,8 @@ def init():
 
 def setting(key: str, default: str = "") -> str:
     r = one("SELECT value FROM settings WHERE key=?", (key,))
+    if r is not None and key in config.SECRET_KEYS:
+        return r["value"] or ""          # kalit o'chirilgan bo'lsa bo'sh qoladi
     if r is None or r["value"] is None or r["value"] == "":
         return config.DEFAULT_SETTINGS.get(key, default) or default
     return r["value"]

@@ -47,6 +47,7 @@ export default function AdminSettings({ user }) {
   if (loading || !form || !data) return <div className="page"><Empty><Spinner /></Empty></div>;
 
   const s = data.settings;
+  const clearKey = async (k) => { try { await put("/api/settings", { [k]: "__clear__" }); refill.current = true; await reload(); } catch (e) { setMsg({ ok: "", err: e.message }); } };
   const prov = form.llm_provider === "openai" || form.llm_provider === "anthropic" ? form.llm_provider : (data.active_provider || "openai");
   const mem = data.memory || { chunks: 0, indexed: 0, by_kind: {}, provider: "", model: "", facts: 0 };
   const usage = data.usage || [];
@@ -129,6 +130,7 @@ export default function AdminSettings({ user }) {
                 <Field label="OpenAI API kaliti" hint="Bitta kalit hammasiga: miya, ovozni matnga o'tkazish va xotira qidiruvi. platform.openai.com dan olinadi.">
                   <input className="input mono" type="password" value={form.openai_api_key} onChange={set("openai_api_key")}
                     placeholder={s.openai_api_key || "kiritilmagan"} autoComplete="new-password" />
+                  {s.openai_api_key && <div><button type="button" className="btn ghost sm" onClick={() => clearKey("openai_api_key")}>Kalitni o'chirish</button></div>}
                 </Field>
                 <div className="grid c2">
                   <Field label="Asosiy model" hint="Chat va tahlil uchun">
@@ -142,9 +144,10 @@ export default function AdminSettings({ user }) {
             ) : (
               <>
                 {!s.anthropic_api_key && <div className="adm-warn">Claude API kaliti kiritilmagan — AI ishlamaydi.</div>}
-                <Field label="Claude API kaliti" hint="console.anthropic.com dan olinadi.">
+                <Field label="Claude API kaliti" hint="console.anthropic.com dan olinadigan API kaliti (sk-ant-api… bilan boshlanadi). Claude obunasi tokeni bu yerda ishlamaydi.">
                   <input className="input mono" type="password" value={form.anthropic_api_key} onChange={set("anthropic_api_key")}
                     placeholder={s.anthropic_api_key || "kiritilmagan"} autoComplete="new-password" />
+                  {s.anthropic_api_key && <div><button type="button" className="btn ghost sm" onClick={() => clearKey("anthropic_api_key")}>Kalitni o'chirish</button></div>}
                 </Field>
                 <div className="grid c2">
                   <Field label="Asosiy model" hint="Masalan claude-opus-5-5">
