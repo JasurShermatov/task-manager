@@ -1,0 +1,68 @@
+/* Bo'lim boshlig'i kabineti. G'oya: tizim muddat haqida — shuning uchun navbatdagi vazifalarda
+   eng ko'zga tashlanadigan narsa qolgan vaqt; qolgan hammasi sokin. */
+.cab-hello { margin-bottom: 26px; }
+.cab-lead { margin-top: 6px; font-size: 16px; line-height: 1.45; color: var(--text-2); max-width: 60ch; }
+.cab-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.cab-col { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+.cab-sec-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; margin-bottom: 10px; }
+
+/* navbat */
+.cab-queue, .cab-sent { list-style: none; margin: 0; }
+.cab-q { display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 16px 18px 16px 15px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; }
+.cab-q:last-child { border-bottom: 0; }
+.cab-q.red { border-left-color: var(--red); background: var(--red-bg); }
+.cab-q.yellow { border-left-color: var(--yellow-solid); background: var(--yellow-bg); }
+.cab-q-time { display: flex; flex-direction: column; line-height: 1.2; }
+.cab-q-time b { white-space: nowrap; font-size: 19px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.cab-q-time span { font-size: 12px; color: var(--text-3); }
+.cab-q.red .cab-q-time b, .cab-q.red .cab-q-time span { color: var(--red); }
+.cab-q-title { font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.cab-q-desc { color: var(--text-2); font-size: 13px; margin-top: 2px; -webkit-line-clamp: 2; }
+.cab-q-meta { color: var(--text-3); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+.cab-clear { display: flex; flex-direction: column; gap: 2px; color: var(--text-2); padding: 20px 18px; }
+.cab-clear b { color: var(--text); }
+
+/* topshirilganlar */
+.cab-sent li { display: flex; align-items: center; gap: 14px; padding: 13px 18px; border-bottom: 1px solid var(--line); }
+.cab-sent li:last-child { border-bottom: 0; }
+
+/* AI */
+.cab-ask { display: flex; flex-direction: column; gap: 10px; }
+.cab-ask .textarea { min-height: 76px; }
+.cab-ask-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cab-ask-row .hint { margin: 0; }
+.cab-chips { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.cab-chip { text-align: left; border: 0; background: none; padding: 5px 0; cursor: pointer; color: var(--text-2); font-size: 13px; line-height: 1.35; }
+.cab-chip:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* natija */
+.cab-score { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.cab-score b { font-size: 30px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1; }
+.cab-score span { color: var(--text-2); font-size: 13px; }
+.cab-months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cab-month { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+.cab-month-bar { width: 100%; max-width: 30px; height: 56px; border-radius: 5px; background: var(--surface-2); display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.cab-month-bar i { display: block; width: 100%; }
+.cab-month-bar .ok { background: var(--ink); }
+.cab-month-bar .fail { background: var(--red); }
+
+/* guruh */
+.cab-group { display: flex; flex-direction: column; gap: 10px; cursor: pointer; }
+.cab-group:hover { border-color: var(--line-2); }
+.cab-msg { display: flex; flex-direction: column; font-size: 13px; }
+.cab-msg span { color: var(--text-2); -webkit-line-clamp: 2; }
+
+.cab button:focus-visible, .cab-group:focus-visible, .cab textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+@media (max-width: 980px) {
+  .cab-grid { grid-template-columns: 1fr; gap: 24px; }
+}
+@media (max-width: 560px) {
+  .cab-lead { font-size: 15px; }
+  .cab-q { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 14px 14px 12px; }
+  .cab-q-time { flex-direction: row; align-items: baseline; gap: 6px; }
+  .cab-q .btn { width: 100%; height: 40px; }
+  .cab-sent li { padding: 12px 14px; align-items: flex-start; flex-direction: column; gap: 8px; }
+  .cab-ask-row .hint { display: none; }
+  .cab-ask-row .btn { width: 100%; height: 40px; }
+}

@@ -70,16 +70,26 @@ with TestClient(app) as c:
     s, r = call("POST", "/api/tasks", boss, json={"assignee_id": 3, "title": "Reklama byudjeti", "deadline_hours": 6}); t3 = r["task"]["id"]
     s, r = call("POST", "/api/chat", jasur, json={"text": "Javob: reklama byudjeti dekabrda 120 mln so'm, kanallar kesimida ilovada"}); assert s == 200, r
     assert r["message"]["tasks"] and r["message"]["tasks"][0]["id"] == t3 and r["message"]["tasks"][0]["status"] == "done", r
-    assert call("GET", "/api/group", jasur)[1]["member"] is False and call("POST", "/api/group", jasur, json={"text": "salom"})[0] == 400
-    assert call("PUT", "/api/group/members", jasur, json={"user_ids": [3]})[0] == 403
-    s, r = call("PUT", "/api/group/members", boss, json={"user_ids": [3, 4, 999]}); assert s == 200 and len(r["members"]) == 3, r
-    s, r = call("POST", "/api/group", boss, json={"text": "Parvina, qarzdorlik bo'yicha bugungi holatni yozing"}); assert s == 200, r
-    g = call("GET", "/api/group", parvina)[1]
-    assert g["member"] and g["messages"][-1]["role"] == "ai" and g["messages"][-1]["tasks"][0]["assignee"] == "Parvina Karimova", g["messages"][-1]
+    assert call("GET", "/api/groups", boss)[1] == {"can_manage": True, "groups": []}
+    assert call("POST", "/api/groups", jasur, json={"name": "x"})[0] == 403 and call("POST", "/api/groups", boss, json={"name": " "})[0] == 400
+    s, r = call("POST", "/api/groups", boss, json={"name": "Rahbariyat yig'ini"}); assert s == 200, r
+    gid = r["group"]["id"]
+    assert call("GET", f"/api/groups/{gid}", jasur)[1]["member"] is False and call("POST", f"/api/groups/{gid}", jasur, json={"text": "salom"})[0] == 400
+    assert call("GET", "/api/groups", jasur)[1]["groups"] == [] and call("GET", "/api/poll", jasur)[1]["group_member"] is False
+    assert call("PUT", f"/api/groups/{gid}/members", jasur, json={"user_ids": [3]})[0] == 403
+    s, r = call("PUT", f"/api/groups/{gid}/members", boss, json={"user_ids": [3, 4, 999]}); assert s == 200 and len(r["members"]) == 3, r
+    assert all(m["role"] != "admin" for m in r["members"]) and all(u["role"] != "admin" for u in call("GET", "/api/users", boss)[1]["users"])
+    s, r = call("POST", f"/api/groups/{gid}", boss, json={"text": "Parvina, qarzdorlik bo'yicha bugungi holatni yozing"}); assert s == 200, r
+    g = call("GET", f"/api/groups/{gid}", parvina)[1]
+    assert g["member"] and g["group"]["name"] == "Rahbariyat yig'ini" and g["messages"][-1]["role"] == "ai" and g["messages"][-1]["tasks"][0]["assignee"] == "Parvina Karimova", g["messages"][-1]
     t4 = g["messages"][-1]["tasks"][0]["id"]
-    s, r = call("POST", "/api/group", parvina, json={"text": "Qarzdorlik bugun 340 mln so'm, 12 ta mijoz, ro'yxat ilovada"}); assert s == 200
-    g = call("GET", "/api/group", boss)[1]
+    s, r = call("POST", f"/api/groups/{gid}", parvina, json={"text": "Qarzdorlik bugun 340 mln so'm, 12 ta mijoz, ro'yxat ilovada"}); assert s == 200
+    g = call("GET", f"/api/groups/{gid}", boss)[1]
     assert "qabul qilindi" in g["messages"][-1]["content"] and g["messages"][-1]["tasks"][0]["id"] == t4, g["messages"][-1]
+    gl = call("GET", "/api/groups", jasur)[1]["groups"]; assert len(gl) == 1 and gl[0]["members_count"] == 3 and gl[0]["last_text"], gl
+    s, r = call("POST", "/api/groups", boss, json={"name": "Vaqtinchalik"}); g2 = r["group"]["id"]
+    assert call("PUT", f"/api/groups/{g2}", boss, json={"name": "Sotuv guruhi"})[0] == 200 and len(call("GET", "/api/groups", boss)[1]["groups"]) == 2
+    assert call("DELETE", f"/api/groups/{g2}", boss)[0] == 200 and len(call("GET", "/api/groups", boss)[1]["groups"]) == 1
     assert call("GET", "/api/poll", parvina)[1]["group_member"] is True
     s, r = call("POST", "/api/report/daily", boss); assert s == 200 and r["message"]["kind"] == "report" and "Kunlik hisobot" in r["message"]["content"], r
     assert "Parvina Karimova" in r["message"]["content"] and "| Bo'lim boshlig'i |" in r["message"]["content"]

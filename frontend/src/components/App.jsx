@@ -11,11 +11,12 @@ import Sources from "@/components/views/Sources";
 import AdminUsers from "@/components/views/AdminUsers";
 import AdminSettings from "@/components/views/AdminSettings";
 import AdminMemory from "@/components/views/AdminMemory";
-import Group from "@/components/views/Group";
+import Groups from "@/components/views/Groups";
+import HeadCabinet from "@/components/views/HeadCabinet";
 
 const NAV = {
-  boss: [["dashboard", "Nazorat"], ["chat", "AI chat"], ["group", "Guruh"], ["sources", "Integratsiyalar"]],
-  head: [["tasks", "Vazifalarim"], ["chat", "AI yordamchi"], ["group", "Guruh"], ["sources", "Integratsiyalar"], ["profile", "Mening natijam"]],
+  boss: [["dashboard", "Nazorat"], ["chat", "AI chat"], ["group", "Guruhlar"], ["sources", "Integratsiyalar"]],
+  head: [["home", "Kabinet"], ["tasks", "Vazifalar"], ["chat", "AI yordamchi"], ["group", "Guruhlar"], ["sources", "Integratsiyalar"], ["profile", "Statistika"]],
   admin: [["users", "Xodimlar"], ["settings", "Sozlamalar"], ["memory", "Xotira"], ["dashboard", "Nazorat"], ["sources", "Integratsiyalar"]],
 };
 const ROLE = { boss: "Rahbar", head: "Bo'lim boshlig'i", admin: "Administrator" };
@@ -99,13 +100,14 @@ export default function App() {
   if (!ready) return <div className="login-wrap"><Spinner /></div>;
   if (!user) return <Login onLogin={async (u) => { let c = ""; try { c = (await get("/api/me")).company; } catch {} enter(u, c); }} />;
 
-  const count = (name) => (name === "tasks" ? badge.open : name === "dashboard" ? badge.alerts : 0);
+  const count = (name) => (name === "tasks" || name === "home" ? (name === "tasks" ? badge.open : 0) : name === "dashboard" ? badge.alerts : 0);
   let seen = 0;
   try { seen = Number(window.localStorage.getItem("tm_group_seen") || 0); } catch {}
   const groupUnread = view.name !== "group" && (badge.group_last_id || 0) > seen;
   const navItems = NAV[user.role].filter(([name]) => name !== "group" || user.role === "boss" || badge.group_member);
   let body = null;
-  if (view.name === "chat") body = <Chat user={user} />;
+  if (view.name === "chat") body = <Chat key={view.params.text || "chat"} user={user} initialText={view.params.text} />;
+  else if (view.name === "home") body = <HeadCabinet user={user} go={go} />;
   else if (view.name === "dashboard") body = <BossDashboard user={user} go={go} />;
   else if (view.name === "profile") body = <Profile user={user} userId={view.params.id || user.id} go={go} />;
   else if (view.name === "tasks") body = <MyTasks user={user} />;
@@ -113,7 +115,7 @@ export default function App() {
   else if (view.name === "users") body = <AdminUsers user={user} />;
   else if (view.name === "settings") body = <AdminSettings user={user} />;
   else if (view.name === "memory") body = <AdminMemory user={user} />;
-  else if (view.name === "group") body = <Group user={user} />;
+  else if (view.name === "group") body = <Groups user={user} />;
 
   return (
     <div className="shell">

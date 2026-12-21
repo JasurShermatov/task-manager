@@ -53,6 +53,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, title);
 CREATE TABLE IF NOT EXISTS group_members(user_id INTEGER PRIMARY KEY, added_at TEXT);
 CREATE TABLE IF NOT EXISTS group_messages(
   id INTEGER PRIMARY KEY, user_id INTEGER, content TEXT NOT NULL, meta TEXT DEFAULT '{}', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS group_users(group_id INTEGER NOT NULL, user_id INTEGER NOT NULL, added_at TEXT, PRIMARY KEY(group_id, user_id));
+CREATE TABLE IF NOT EXISTS group_msgs(
+  id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, user_id INTEGER, content TEXT NOT NULL, meta TEXT DEFAULT '{}', created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_group_msgs ON group_msgs(group_id, id);
 CREATE TABLE IF NOT EXISTS usage(
   id INTEGER PRIMARY KEY, user_id INTEGER, day TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, calls INTEGER DEFAULT 1);
 """

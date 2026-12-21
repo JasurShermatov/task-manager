@@ -21,7 +21,7 @@ function membersLine(members) {
   return n > 2 ? `${n} a'zo · ${names} va yana ${n - 2} kishi` : `${n} a'zo · ${names}`;
 }
 
-function MembersModal({ candidates, members, onClose, onSaved }) {
+function MembersModal({ base, candidates, members, onClose, onSaved }) {
   const [sel, setSel] = useState(() => new Set(members.filter((m) => m.role !== "boss").map((m) => m.id)));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -32,7 +32,7 @@ function MembersModal({ candidates, members, onClose, onSaved }) {
   async function save() {
     setBusy(true); setErr("");
     try {
-      await put("/api/group/members", { user_ids: Array.from(sel) });
+      await put(`${base}/members`, { user_ids: Array.from(sel) });
       onSaved();
     } catch (e) {
       setErr(e.message); setBusy(false);
@@ -76,7 +76,8 @@ function MembersModal({ candidates, members, onClose, onSaved }) {
   );
 }
 
-export default function Group({ user }) {
+export default function Group({ user, groupId, onBack }) {
+  const base = `/api/groups/${groupId}`;
   const isBoss = user.role === "boss";
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -106,7 +107,7 @@ export default function Group({ user }) {
   }, []);
 
   const load = useCallback(async (force = false) => {
-    const r = await get("/api/group");
+    const r = await get(base);
     if (!alive.current) return;
     const ms = r.messages || [];
     const last = ms.length ? ms[ms.length - 1].id : 0;
@@ -161,7 +162,7 @@ export default function Group({ user }) {
     setText(""); setFiles([]); setErr("");
     setSending(true); sendingRef.current = true; atBottom.current = true;
     try {
-      await post("/api/group", { text: t, file_ids: sent.map((f) => f.id) });
+      await post(base, { text: t, file_ids: sent.map((f) => f.id) });
       await load(true);
       if (alive.current) setPending(null);
     } catch (e) {
@@ -170,7 +171,7 @@ export default function Group({ user }) {
       // xabar serverga yetib borgan bo'lishi mumkin (AI ishlovi uzilib qolsa)
       let stored = false;
       try {
-        const r = await get("/api/group");
+        const r = await get(base);
         const ms = r.messages || [];
         const mine = [...ms].reverse().find((m) => m.mine);
         stored = !!mine && ms.length > before && cleanText(mine.content) === t;
@@ -339,7 +340,10 @@ export default function Group({ user }) {
     <div className="chat">
       <div className="chat-head">
         <div className="grow">
-          <div className="h1 chat-title">Guruh</div>
+          <div className="h1 chat-title">
+            {onBack && <button className="btn ghost sm grp-back" onClick={onBack} aria-label="Guruhlar ro'yxatiga qaytish">←</button>}
+            {(data && data.group && data.group.name) || "Guruh"}
+          </div>
           <div className="sub chat-sub grp-sub" title={members.map((m) => m.name).join(", ")}>
             {loading || !data ? "Yuklanmoqda…" : notIn ? "Rahbar va bo'lim boshliqlarining umumiy chati" : membersLine(members)}
           </div>
@@ -427,7 +431,7 @@ export default function Group({ user }) {
       )}
 
       {membersOpen && data && (
-        <MembersModal
+        <MembersModal base={base}
           candidates={data.candidates}
           members={members}
           onClose={() => setMembersOpen(false)}

@@ -66,3 +66,25 @@
   .grp-ai { padding: 9px 11px; }
   .grp-hint { padding-top: 6vh; }
 }
+
+/* ---- guruhlar ro'yxati ---- */
+.grp-back { margin-right: 6px; padding: 0 8px; font-size: 16px; vertical-align: middle; }
+.grp-empty { display: flex; flex-direction: column; gap: 8px; padding: 26px 22px; color: var(--text-2); max-width: 640px; }
+.grp-empty b { color: var(--text); font-size: 16px; }
+.grp-list { list-style: none; margin: 0; max-width: 860px; }
+.grp-list li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding-right: 12px; }
+.grp-list li:last-child { border-bottom: 0; }
+.grp-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 14px 6px 14px 18px; border: 0; background: none; cursor: pointer; text-align: left; }
+.grp-row:hover .grp-row-name { text-decoration: underline; text-underline-offset: 3px; }
+.grp-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.grp-row .grow { display: flex; flex-direction: column; min-width: 0; }
+.grp-row-name { font-weight: 650; letter-spacing: -.01em; }
+.grp-row-last { color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-row-meta { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.grp-row-actions { display: flex; gap: 2px; flex: none; }
+@media (max-width: 700px) {
+  .grp-list li { flex-direction: column; align-items: stretch; gap: 0; padding-right: 0; }
+  .grp-row { padding: 14px; }
+  .grp-row-meta { display: none; }
+  .grp-row-actions { padding: 0 10px 10px 62px; }
+}

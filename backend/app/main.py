@@ -122,7 +122,10 @@ def logout(c):
 # ---------------- admin: foydalanuvchilar ----------------
 @api("admin", "boss")
 def users_list(c):
-    return {"users": [auth.public(u) for u in db.q("SELECT * FROM users ORDER BY role, department, name")]}
+    rows = db.q("SELECT * FROM users ORDER BY role, department, name")
+    if c["user"]["role"] != "admin":      # administrator boshqalarga ko'rinmaydi
+        rows = [u for u in rows if u["role"] != "admin"]
+    return {"users": [auth.public(u) for u in rows]}
 
 
 @api("admin")
@@ -295,20 +298,49 @@ def report_daily(c):
     return {"message": agent.msg_view(db.one("SELECT * FROM messages WHERE id=?", (mid,)))}
 
 
-# ---------------- guruh ----------------
+# ---------------- guruhlar ----------------
+@api("boss", "head")
+def groups_list(c):
+    return {"can_manage": c["user"]["role"] == "boss", "groups": group.my_groups(c["user"])}
+
+
+@api("boss")
+def groups_create(c):
+    return {"group": group.create(c["user"], str(c["data"].get("name", "")))}
+
+
 @api("boss", "head")
 def group_get(c):
-    return group.state(c["user"])
+    return group.state(c["user"], int(c["path"]["id"]))
 
 
 @api("boss", "head")
 def group_post(c):
-    return {"message": group.post(c["user"], str(c["data"].get("text", "")), [int(x) for x in c["data"].get("file_ids", []) or []])}
+    return {"message": group.post(c["user"], int(c["path"]["id"]), str(c["data"].get("text", "")),
+                                  [int(x) for x in c["data"].get("file_ids", []) or []])}
+
+
+@api("boss")
+def group_update(c):
+    gid = int(c["path"]["id"])
+    if not group.get(gid):
+        raise ApiError("Guruh topilmadi", 404)
+    group.rename(gid, str(c["data"].get("name", "")))
+    return {"ok": True}
+
+
+@api("boss")
+def group_delete(c):
+    group.delete(int(c["path"]["id"]))
+    return {"ok": True}
 
 
 @api("boss")
 def group_members(c):
-    return {"members": group.set_members(c["data"].get("user_ids", []) or [])}
+    gid = int(c["path"]["id"])
+    if not group.get(gid):
+        raise ApiError("Guruh topilmadi", 404)
+    return {"members": group.set_members(gid, c["data"].get("user_ids", []) or [])}
 
 
 # ---------------- admin: xotira nazorati ----------------
@@ -417,8 +449,8 @@ def poll(c):
     u = c["user"]
     out = {"last_message_id": (db.one("SELECT MAX(id) m FROM messages WHERE user_id=? AND archived=0", (u["id"],)) or {}).get("m") or 0}
     if u["role"] != "admin":
-        out["group_member"] = group.is_member(u)
-        out["group_last_id"] = group.last_id() if out["group_member"] else 0
+        out["group_member"] = u["role"] == "boss" or bool(group.my_groups(u))
+        out["group_last_id"] = group.last_id_for(u)
     if u["role"] == "head":
         out["open"] = db.one("SELECT COUNT(*) n FROM tasks WHERE assignee_id=? AND status IN ('open','overdue','incomplete')", (u["id"],))["n"]
     else:
@@ -538,8 +570,10 @@ routes = [
     Route("/api/chat", chat_get, methods=["GET"]), Route("/api/chat", chat_post, methods=["POST"]),
     Route("/api/chat/clear", chat_clear, methods=["POST"]),
     Route("/api/report/daily", report_daily, methods=["POST"]),
-    Route("/api/group", group_get, methods=["GET"]), Route("/api/group", group_post, methods=["POST"]),
-    Route("/api/group/members", group_members, methods=["PUT"]),
+    Route("/api/groups", groups_list, methods=["GET"]), Route("/api/groups", groups_create, methods=["POST"]),
+    Route("/api/groups/{id:int}", group_get, methods=["GET"]), Route("/api/groups/{id:int}", group_post, methods=["POST"]),
+    Route("/api/groups/{id:int}", group_update, methods=["PUT"]), Route("/api/groups/{id:int}", group_delete, methods=["DELETE"]),
+    Route("/api/groups/{id:int}/members", group_members, methods=["PUT"]),
     Route("/api/admin/memory", admin_memory), Route("/api/admin/facts/{id:int}", admin_fact_delete, methods=["DELETE"]),
     Route("/api/tasks", tasks_get, methods=["GET"]), Route("/api/tasks", tasks_post, methods=["POST"]),
     Route("/api/tasks/{id:int}/answer", task_answer, methods=["POST"]),

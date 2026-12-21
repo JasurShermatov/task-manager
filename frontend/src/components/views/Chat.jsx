@@ -88,11 +88,11 @@ function MemoryModal({ onClose }) {
   );
 }
 
-export default function Chat({ user }) {
+export default function Chat({ user, initialText }) {
   const isBoss = user.role === "boss";
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText || "");
   const [files, setFiles] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
