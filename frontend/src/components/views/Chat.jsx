@@ -143,7 +143,7 @@ export default function Chat({ user, initialText }) {
       try { await load(true); } catch (e) { if (alive.current) setErr(e.message); }
       if (alive.current) setLoading(false);
     })();
-    const t = setInterval(() => { if (!sendingRef.current) load().catch(() => {}); }, 6000);
+    const t = setInterval(() => { if (!sendingRef.current) load().catch(() => {}); }, 3000);
     return () => { alive.current = false; clearInterval(t); };
   }, [load]);
 

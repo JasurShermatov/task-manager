@@ -2,7 +2,9 @@
 ma'lumotdan (integratsiyalar, vazifalar, xotira, internet) javob beradi."""
 import json
 
-from . import clock, db, llm, memory, sources, tasks
+import threading
+
+from . import clock, config, db, llm, memory, sources, tasks
 
 
 def _tools(user: dict):
@@ -293,6 +295,54 @@ def msg_view(m: dict) -> dict:
             "chart": meta.get("chart")}
 
 
+LEARN_TOOL = {
+    "name": "facts",
+    "description": "Foydalanuvchi xabaridan uzoq xotiraga yoziladigan yangi barqaror faktlar (bo'lmasa bo'sh ro'yxat).",
+    "input_schema": {"type": "object", "properties": {
+        "facts": {"type": "array", "items": {"type": "object", "properties": {
+            "text": {"type": "string", "description": "Bitta aniq, mustaqil tushunarli gap"},
+            "scope": {"type": "string", "enum": ["company", "department", "user"],
+                      "description": "company — butun kompaniyaga tegishli; department — shu bo'limga; user — shu odamning shaxsiy ish uslubi/afzalligi"}},
+            "required": ["text", "scope"]}}},
+        "required": ["facts"]},
+}
+
+LEARN_SYSTEM = """Sen yordamchining uzoq xotirasini yuritasan. Foydalanuvchi xabaridan KELAJAKDAGI suhbatlarda ham kerak bo'ladigan BARQAROR faktlarni ajrat:
+kompaniya tuzilmasi, obyekt va loyihalar nomi, kim nimaga javobgar, ichki qoidalar va qabul qilingan qarorlar, atamalar, hamkorlar, foydalanuvchining ish uslubi bo'yicha afzalliklari.
+YOZMA: bir martalik topshiriq va savollar; bugungi raqamlar (sotuv soni, summa, qoldiq — ular manbadan olinadi va o'zgaradi); salomlashish; taxmin va gumonlar; shaxsiy hayot, sog'liq, parol va kalitlar.
+Faqat foydalanuvchi O'ZI aniq aytgan narsa. «Mavjud faktlar»da bor narsani takrorlama. Yangi narsa bo'lmasa — bo'sh ro'yxat (bu eng ko'p uchraydigan holat). Ko'pi bilan 3 ta."""
+
+
+def learn(user: dict, text: str) -> int:
+    """Suhbatdan barqaror faktlarni o'zi ajratib oladi (model `remember` chaqirishni unutgan bo'lsa ham xotira to'lib boradi)."""
+    text = (text or "").strip()
+    if len(text) < 30 or db.setting("auto_memory", "1") != "1":
+        return 0
+    have = [f["text"] for f in memory.facts_for(user, 80)]
+    v = llm.forced_tool(LEARN_SYSTEM, "MAVJUD FAKTLAR:\n" + ("\n".join("- " + h for h in have) or "(yo'q)") +
+                        f"\n\nFOYDALANUVCHI ({user['name']}, {'rahbar' if user['role'] == 'boss' else user['department'] + ' bo`limi boshlig`i'}) XABARI:\n{text[:6000]}",
+                        LEARN_TOOL, model="fast", user_id=user["id"])
+    seen = {h.strip().lower() for h in have}
+    n = 0
+    for f in (v.get("facts") or [])[:3]:
+        t = str((f or {}).get("text", "")).strip()
+        if len(t) < 8 or t.lower() in seen:
+            continue
+        if memory.remember(user, t[:500], (f or {}).get("scope") or "user"):
+            seen.add(t.lower()); n += 1
+    return n
+
+
+def _learn_later(user: dict, text: str):
+    def job():
+        try:
+            learn(user, text)
+        except Exception as e:
+            print("[xotira] avto-fakt:", repr(e)[:200])
+    if not config.MOCK_LLM:               # javob allaqachon yuborilgan — foydalanuvchini kuttirmaydi
+        threading.Thread(target=job, daemon=True).start()
+
+
 def chat_turn(user: dict, text: str, file_ids=None) -> dict:
     text = (text or "").strip()
     file_ids = file_ids or []
@@ -330,6 +380,7 @@ def chat_turn(user: dict, text: str, file_ids=None) -> dict:
                     memory.add("doc", t[:200_000], ref=f"file{fid}", user_id=user["id"], title=f["name"])
             except Exception:
                 pass
+    _learn_later(user, text)
     return msg_view(db.one("SELECT * FROM messages WHERE id=?", (mid,)))
 
 

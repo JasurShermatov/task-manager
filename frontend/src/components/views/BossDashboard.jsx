@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { post } from "@/lib/api";
-import { useApi, TaskCard, StatBar, Avatar, Spinner, Empty, Modal, fmtLeft } from "@/components/ui";
+import { useApi, TaskCard, StatBar, Avatar, Spinner, Empty, Modal, fmtLeft, ReportChart, TrendChart } from "@/components/ui";
 
 const PERIODS = [["today", "Bugun"], ["week", "Hafta"], ["month", "Oy"]];
 
@@ -95,6 +95,7 @@ function HeadCard({ h, go }) {
 export default function BossDashboard({ user, go }) {
   const [period, setPeriod] = useState("month");
   const [open, setOpen] = useState(null);
+  const [allAlerts, setAllAlerts] = useState(false);
   const { data, error, loading, reload } = useApi(`/api/dashboard?period=${period}`, { interval: 10000 });
   const isBoss = user.role === "boss";
 
@@ -138,7 +139,7 @@ export default function BossDashboard({ user, go }) {
       <div className="grid c4 keep2">
         <div className="card stat"><b>{tot.given || 0}</b><span>Berilgan vazifalar</span></div>
         <div className="card stat">
-          <b>{finished}{tot.given ? <small className="boss-small t-green"> {tot.pct_done}%</small> : null}</b>
+          <b className={finished ? "t-green" : ""}>{finished}</b>
           <span>Bajarildi</span>
         </div>
         <div className="card stat">
@@ -147,6 +148,63 @@ export default function BossDashboard({ user, go }) {
         </div>
         <div className="card stat"><b className={tot.in_progress > 0 ? "t-yellow" : ""}>{tot.in_progress || 0}</b><span>Jarayonda</span></div>
       </div>
+
+      {/* 1b. Bajarilish foizi + dinamika + bo'limlar kesimi */}
+      <div className="grid c2 mt boss-over">
+        <div className="card">
+          <div className="row between top">
+            <div>
+              <div className="h2">Bajarilish</div>
+              <div className="small muted">{data.period} · yopilgan {tot.closed || 0} ta vazifadan</div>
+            </div>
+            <div className="boss-big num">{tot.closed ? `${tot.pct_done}%` : "—"}</div>
+          </div>
+          <div className="bar boss-bar-lg mt">
+            {tot.finished ? <i className="green" style={{ width: `${(100 * tot.finished) / Math.max(tot.given, 1)}%` }} /> : null}
+            {tot.in_progress ? <i className="yellow" style={{ width: `${(100 * tot.in_progress) / Math.max(tot.given, 1)}%` }} /> : null}
+            {tot.failed ? <i className="red" style={{ width: `${(100 * tot.failed) / Math.max(tot.given, 1)}%` }} /> : null}
+          </div>
+          <div className="row wrap small muted mt" style={{ gap: 14 }}>
+            <span><span className="dot green" /> Bajarildi {tot.finished || 0}{tot.late ? ` (${tot.late} tasi kechikib)` : ""}</span>
+            <span><span className="dot yellow" /> Jarayonda {tot.in_progress || 0}</span>
+            <span><span className="dot red" /> Bajarilmadi {tot.failed || 0}</span>
+          </div>
+          <div className="boss-sep" />
+          <div className="h2">Oxirgi 14 kun</div>
+          <TrendChart days={data.trend} />
+        </div>
+        <div className="card">
+          {heads.length === 0 ? <Empty>Bo'lim boshliqlari hali qo'shilmagan</Empty> : (
+            <ReportChart chart={{
+              title: `Bo'lim boshliqlari kesimida · ${data.period}`,
+              rows: [...heads].sort((a, b) => (b.failed - a.failed) || (b.given - a.given)).map((h) => ({
+                name: h.name, department: h.department, done: h.finished || 0, progress: h.in_progress || 0, failed: h.failed || 0, pct: h.pct_done, closed: h.closed })),
+            }} />
+          )}
+        </div>
+      </div>
+
+      {/* 1c. Rahbar javobini kutayotgan savollar */}
+      {(data.asking || []).length > 0 && (
+        <>
+          <div className="row mt-l mb">
+            <div className="h2">Sizning javobingiz kutilmoqda</div>
+            <span className="boss-count yellow">{data.asking.length}</span>
+          </div>
+          <div className="col">
+            {data.asking.map((t) => (
+              <div key={t.id} className="card yellow boss-ask">
+                <div className="grow">
+                  <div className="boss-strong">{t.assignee} <span className="muted small">· {t.department} · «{t.title}»</span></div>
+                  <div className="boss-ask-q">{t.notes[t.notes.length - 1].text}</div>
+                  <div className="small muted">Javobingizgacha bu vazifaning muddat nazorati to'xtab turadi.</div>
+                </div>
+                {isBoss && <button className="btn primary sm nowrap" onClick={() => go("chat", { text: `${t.assignee.split(" ")[0]}ga «${t.title}» vazifasi bo'yicha ayt: ` })}>Javob yozish</button>}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* 2. Diqqat talab qiladi */}
       <div className="row between mt-l mb">
@@ -166,11 +224,16 @@ export default function BossDashboard({ user, go }) {
         </div>
       ) : (
         <div className="col">
-          {alerts.map((t) => (
+          {(allAlerts ? alerts : alerts.slice(0, 3)).map((t) => (
             <TaskCard key={t.id} task={t} tint>
               {isBoss ? <AlertActions task={t} onDone={reload} /> : null}
             </TaskCard>
           ))}
+          {alerts.length > 3 && (
+            <button className="btn ghost" onClick={() => setAllAlerts((x) => !x)}>
+              {allAlerts ? "Yig'ish" : `Yana ${alerts.length - 3} tasini ko'rsatish`}
+            </button>
+          )}
         </div>
       )}
 

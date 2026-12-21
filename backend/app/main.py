@@ -64,7 +64,7 @@ def api(*roles):
             except Exception as e:
                 import traceback; traceback.print_exc()
                 return JSONResponse({"error": f"Ichki xatolik: {str(e)[:200]}"}, status_code=500)
-            return out if not isinstance(out, (dict, list)) else JSONResponse(out)
+            return out if not isinstance(out, (dict, list)) else JSONResponse(out, headers={"Cache-Control": "no-store"})
         return handler
     return deco
 
@@ -223,7 +223,7 @@ def users_update(c):
 
 
 # ---------------- admin: sozlamalar ----------------
-EDITABLE = ["company_name", "boss_instructions", "llm_provider", "openai_llm_model", "openai_fast_model", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "openai_api_key", "stt_model",
+EDITABLE = ["company_name", "boss_instructions", "llm_provider", "openai_llm_model", "openai_fast_model", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "auto_memory", "openai_api_key", "stt_model",
             "embed_provider", "openai_embed_model", "ollama_url", "ollama_embed_model", "work_start", "work_end",
             "work_days", "short_deadline_hours", "history_messages", "memory_top_k", "source_sync_minutes", "daily_report_time"]
 
@@ -379,18 +379,44 @@ def transcribe(c):
 
 
 # ---------------- chat ----------------
-_busy = {}   # user_id -> javob tayyorlana boshlagan vaqt (fonda ishlayotgan AI)
+_busy = {}      # user_id -> javob tayyorlana boshlagan vaqt (fonda ishlayotgan AI)
+_workers = {}   # user_id -> javob tayyorlayotgan oqim
+
+
+def _worker_alive(uid: int) -> bool:
+    th = _workers.get(uid)
+    return bool(th and th.is_alive())
+
+
+def _unanswered_for(uid: int):
+    """Oxirgi xabar foydalanuvchiniki bo'lsa (javobi hali yo'q) — o'sha xabar; aks holda None."""
+    m = db.one("SELECT id, role, created_at FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT 1", (uid,))
+    return m if m and m["role"] == "user" else None
 
 
 def _is_busy(uid: int) -> bool:
-    t = _busy.get(uid)
-    return bool(t) and time.time() - t < 1500
+    """Javob tayyorlanmoqdami. Xotiradagi belgiga emas, haqiqiy holatga qaraydi: oqim ishlayapti yoki savol hali javobsiz."""
+    if _worker_alive(uid):
+        return True
+    m = _unanswered_for(uid)
+    if not m:
+        return False
+    if sources._age(m["created_at"]) > 20:
+        # savol javobsiz, lekin uni hech kim tayyorlamayapti (oqim uzilib qolgan) — jim qolmaymiz
+        print(f"[chat] javobsiz qolgan savol: user={uid} msg={m['id']}")
+        try:
+            tasks.notify(uid, "⚠️ Bu savolga javob tayyorlash uzilib qoldi. Iltimos, savolni qayta yuboring.", kind="error")
+        except Exception as e:
+            print("[chat] xabar yozilmadi:", repr(e)[:200])
+        return False
+    return True
 
 
 @api("boss", "head")
 def chat_get(c):
+    busy = _is_busy(c["user"]["id"])     # avval holat (kerak bo'lsa «uzilib qoldi» xabarini yozadi), keyin xabarlar
     rows = db.q("SELECT * FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT 200", (c["user"]["id"],))[::-1]
-    return {"messages": [agent.msg_view(m) for m in rows], "busy": _is_busy(c["user"]["id"])}
+    return {"messages": [agent.msg_view(m) for m in rows], "busy": busy}
 
 
 @api("boss", "head")
@@ -411,15 +437,19 @@ def chat_post(c):
     def work():
         try:
             agent.chat_turn(u, text, fids)
-        except Exception as e:
-            print("[chat] xato:", repr(e)[:300])
-            try:
-                tasks.notify(u["id"], f"⚠️ Javob tayyorlashda xatolik: {str(e)[:200]}", kind="error")
-            except Exception:
-                pass
+        except BaseException as e:
+            import traceback; traceback.print_exc()
+            for attempt in range(3):          # xato haqida albatta xabar qoldiramiz
+                try:
+                    tasks.notify(u["id"], f"⚠️ Javob tayyorlashda xatolik: {str(e)[:200]}. Savolni qayta yuboring.", kind="error")
+                    break
+                except Exception as e2:
+                    print("[chat] xato xabari yozilmadi:", repr(e2)[:200]); time.sleep(2)
         finally:
             _busy.pop(u["id"], None)
-    threading.Thread(target=work, daemon=True).start()
+    th = threading.Thread(target=work, daemon=True)
+    _workers[u["id"]] = th
+    th.start()
     return {"pending": True}
 
 
@@ -555,7 +585,22 @@ def dashboard(c):
     waiting = [tasks.view(t) for t in db.q("SELECT * FROM tasks WHERE status='open' ORDER BY deadline_at LIMIT 100")]
     tot = {k: sum(h[k] for h in heads) for k in ("given", "done", "late", "incomplete", "overdue", "open", "failed", "finished", "in_progress", "closed")}
     tot["pct_done"] = round(100 * tot["finished"] / tot["closed"]) if tot["closed"] else 0
-    return {"heads": heads, "alerts": alerts, "feed": feed, "waiting": waiting, "total": tot,
+    # oxirgi 14 kun: kuniga nechta berildi / bajarildi / bajarilmadi
+    from datetime import timedelta
+    day0 = clock.local_now().replace(hour=0, minute=0, second=0, microsecond=0)
+    trend = []
+    for i in range(13, -1, -1):
+        d = day0 - timedelta(days=i)
+        a, b = clock.to_utc_str(d), clock.to_utc_str(d + timedelta(days=1))
+        trend.append({
+            "day": d.strftime("%d.%m"), "weekday": d.weekday(),
+            "given": db.one("SELECT COUNT(*) n FROM tasks WHERE created_at>=? AND created_at<? AND status<>'cancelled'", (a, b))["n"],
+            "finished": db.one("SELECT COUNT(*) n FROM tasks WHERE answered_at>=? AND answered_at<? AND status IN ('done','late')", (a, b))["n"],
+            "failed": db.one("SELECT COUNT(*) n FROM tasks WHERE deadline_at>=? AND deadline_at<? AND status='overdue'", (a, b))["n"]})
+    asking = [t for t in (tasks.view(x) for x in db.q(
+        "SELECT * FROM tasks WHERE status IN ('open','incomplete','overdue') AND id IN (SELECT task_id FROM task_notes) ORDER BY id DESC LIMIT 50"))
+        if t["asking"]]
+    return {"heads": heads, "alerts": alerts, "feed": feed, "waiting": waiting, "total": tot, "trend": trend, "asking": asking,
             "period": clock.period_range(period)[2]}
 
 

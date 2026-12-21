@@ -19,7 +19,7 @@ export async function api(path, { method = "GET", body, form } = {}) {
   else if (body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
   let res;
   try {
-    res = await fetch(BASE + path, { method, headers, body: payload });
+    res = await fetch(BASE + path, { method, headers, body: payload, cache: "no-store" });
   } catch {
     throw new Error("Server bilan aloqa yo'q");
   }

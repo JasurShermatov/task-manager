@@ -174,6 +174,10 @@ export default function AdminSettings({ user }) {
               <input type="checkbox" checked={form.web_search === "1"} onChange={setBool("web_search")} />
               <span>Internetdan qidirishga ruxsat (bozor, tajriba, yangiliklar bo'yicha savollar uchun)</span>
             </label>
+            <label className="adm-check">
+              <input type="checkbox" checked={form.auto_memory !== "0"} onChange={setBool("auto_memory")} />
+              <span>Avtomatik xotira: suhbatda aytilgan barqaror faktlarni (tuzilma, obyektlar, kim nimaga javobgar, qarorlar) AI o'zi eslab qoladi. Ro'yxati «Xotira» bo'limida, o'chirish mumkin.</span>
+            </label>
             <Field label="Rahbar yordamchisi uchun ko'rsatmalar" hint="AI rahbar bilan qanday gaplashishi va qanday ishlashi. Rahbarga qanday murojaat qilish, javob uslubi, nimaga e'tibor berish — shu yerda. Har suhbatda qo'llanadi.">
               <textarea className="textarea" rows={12} value={form.boss_instructions || ""} onChange={set("boss_instructions")} />
             </Field>

@@ -56,6 +56,7 @@ DEFAULT_SETTINGS = {
     "llm_model": os.environ.get("LLM_MODEL", "claude-opus-5-5"),
     "llm_fast_model": os.environ.get("LLM_FAST_MODEL", "claude-sonnet-5-5"),
     "web_search": os.environ.get("WEB_SEARCH", "1"),
+    "auto_memory": "1",          # suhbatdan barqaror faktlarni o'zi ajratib, uzoq xotiraga yozadi
     "openai_api_key": os.environ.get("OPENAI_API_KEY", ""),
     "stt_model": os.environ.get("OPENAI_STT_MODEL", "gpt-4o-transcribe"),
     # xotira: auto | openai | ollama | hash

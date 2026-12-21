@@ -54,3 +54,30 @@
   .prof-tabs { max-width: 100%; overflow-x: auto; }
   .boss-line { padding: 10px 12px; }
 }
+
+/* Nazorat: umumiy ko'rinish */
+.boss-over { align-items: start; }
+.boss-big { font-size: 40px; font-weight: 700; letter-spacing: -.03em; line-height: 1; }
+.boss-bar-lg { height: 12px; gap: 2px; background: none; }
+.boss-bar-lg i { border-radius: 4px; min-width: 4px; }
+.boss-sep { height: 1px; background: var(--line); margin: 16px 0 14px; }
+.boss-count.yellow { background: var(--yellow-solid); }
+.boss-ask { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.boss-ask-q { margin: 4px 0; white-space: pre-wrap; }
+.boss-over .rep-chart { margin: 0; padding: 0; border: 0; }
+.trend { margin: 10px 0 0; }
+.trend-empty { color: var(--text-3); font-size: 13px; padding: 14px 0 4px; }
+.trend-plot { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 6px; align-items: end; height: 132px; }
+.trend-day { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.trend-bars { flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-bottom: 1px solid var(--line); min-height: 0; }
+.trend-bars > i, .trend-stack { width: 42%; max-width: 12px; border-radius: 4px 4px 0 0; }
+.trend-bars .given { background: var(--line-2); display: block; }
+.trend-stack { display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.trend-stack i { display: block; flex-basis: 0; min-height: 3px; }
+.trend-stack .green { background: var(--green-solid); } .trend-stack .red { background: var(--red); }
+.trend-x { height: 16px; margin-top: 4px; font-size: 10.5px; color: var(--text-3); text-align: center; white-space: nowrap; overflow: visible; }
+.trend-day.off .trend-x { color: var(--line-2); }
+.dot.trend-given { background: var(--line-2); }
+@media (max-width: 900px) { .boss-over { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .boss-big { font-size: 32px; } .boss-ask { flex-direction: column; align-items: stretch; } .trend-plot { gap: 3px; } }
+.boss-bar-lg { overflow: visible; }

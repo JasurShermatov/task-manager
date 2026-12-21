@@ -135,6 +135,41 @@ export function ReportChart({ chart }) {
   );
 }
 
+/* ---------- 14 kunlik dinamika: kuniga berilgan va bajarilgan vazifalar ---------- */
+export function TrendChart({ days }) {
+  const rows = days || [];
+  const max = Math.max(...rows.map((d) => Math.max(d.given, d.finished + d.failed)), 1);
+  const totalGiven = rows.reduce((a, d) => a + d.given, 0);
+  const totalDone = rows.reduce((a, d) => a + d.finished, 0);
+  const totalFailed = rows.reduce((a, d) => a + d.failed, 0);
+  if (!totalGiven && !totalDone && !totalFailed) return <div className="trend-empty">Oxirgi 14 kunda vazifalar bo'yicha harakat yo'q</div>;
+  const h = (n) => `${n ? Math.max((100 * n) / max, 5) : 0}%`;
+  return (
+    <figure className="trend">
+      <div className="rep-legend">
+        <span><span className="dot trend-given" /> Berildi {totalGiven}</span>
+        <span><span className="dot green" /> Bajarildi {totalDone}</span>
+        <span><span className="dot red" /> Bajarilmadi {totalFailed}</span>
+      </div>
+      <div className="trend-plot" role="img" aria-label={`Oxirgi 14 kun: ${totalGiven} ta berildi, ${totalDone} ta bajarildi, ${totalFailed} ta bajarilmadi`}>
+        {rows.map((d, i) => (
+          <div key={d.day} className={`trend-day ${d.weekday === 6 ? "off" : ""}`}
+            title={`${d.day}: ${d.given} berildi · ${d.finished} bajarildi · ${d.failed} bajarilmadi`}>
+            <div className="trend-bars">
+              <i className="given" style={{ height: h(d.given) }} />
+              <span className="trend-stack" style={{ height: h(d.finished + d.failed) }}>
+                {d.failed ? <i className="red" style={{ flexGrow: d.failed }} /> : null}
+                {d.finished ? <i className="green" style={{ flexGrow: d.finished }} /> : null}
+              </span>
+            </div>
+            <span className="trend-x">{i % 2 === 1 || i === rows.length - 1 ? d.day : ""}</span>
+          </div>
+        ))}
+      </div>
+    </figure>
+  );
+}
+
 /* ---------- vazifa kartochkasi (faqat ko'rsatish; tugmalar children orqali) ---------- */
 export function TaskCard({ task, showAssignee = true, tint = false, children }) {
   const t = task;
