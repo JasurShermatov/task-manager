@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS group_users(group_id INTEGER NOT NULL, user_id INTEGE
 CREATE TABLE IF NOT EXISTS group_msgs(
   id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, user_id INTEGER, content TEXT NOT NULL, meta TEXT DEFAULT '{}', created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_group_msgs ON group_msgs(group_id, id);
+CREATE TABLE IF NOT EXISTS departments(name TEXT PRIMARY KEY, created_at TEXT);
 CREATE TABLE IF NOT EXISTS usage(
   id INTEGER PRIMARY KEY, user_id INTEGER, day TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, calls INTEGER DEFAULT 1);
 """
@@ -104,6 +105,10 @@ def init():
     c.executescript(SCHEMA)
     for k, v in config.DEFAULT_SETTINGS.items():
         c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+    if not c.execute("SELECT 1 FROM settings WHERE key='departments_seeded'").fetchone():
+        for d in config.DEFAULT_DEPARTMENTS:
+            c.execute("INSERT OR IGNORE INTO departments(name,created_at) VALUES(?,?)", (d, now()))
+        c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('departments_seeded','1')")
 
 
 def setting(key: str, default: str = "") -> str:

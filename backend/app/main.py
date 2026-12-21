@@ -128,6 +128,42 @@ def users_list(c):
     return {"users": [auth.public(u) for u in rows]}
 
 
+def _departments():
+    names = {r["name"] for r in db.q("SELECT name FROM departments")}
+    names |= {r["department"] for r in db.q("SELECT DISTINCT department FROM users WHERE role='head' AND department<>''")}
+    return sorted(names, key=str.lower)
+
+
+def _add_department(name: str):
+    name = " ".join((name or "").split())[:60]
+    if name:
+        db.run("INSERT OR IGNORE INTO departments(name,created_at) VALUES(?,?)", (name, db.now()))
+    return name
+
+
+@api("admin")
+def departments_get(c):
+    used = {r["department"]: r["n"] for r in db.q("SELECT department, COUNT(*) n FROM users WHERE role='head' AND active=1 GROUP BY department")}
+    return {"departments": [{"name": d, "heads": used.get(d, 0)} for d in _departments()]}
+
+
+@api("admin")
+def departments_post(c):
+    name = _add_department(str(c["data"].get("name", "")))
+    if not name:
+        raise ApiError("Bo'lim nomini kiriting")
+    return {"name": name}
+
+
+@api("admin")
+def departments_delete(c):
+    name = str(c["data"].get("name", "")).strip()
+    if db.one("SELECT id FROM users WHERE role='head' AND department=?", (name,)):
+        raise ApiError("Bu bo'limda bo'lim boshlig'i bor — avval uni boshqa bo'limga o'tkazing")
+    db.run("DELETE FROM departments WHERE name=?", (name,))
+    return {"ok": True}
+
+
 @api("admin")
 def users_create(c):
     d = c["data"]
@@ -138,8 +174,9 @@ def users_create(c):
         raise ApiError("Bo'lim boshlig'i uchun bo'lim nomi kerak")
     if db.one("SELECT id FROM users WHERE login=?", (lg,)):
         raise ApiError("Bu login band")
+    dept = _add_department(str(d.get("department", ""))) if role == "head" else ""
     uid = db.run("INSERT INTO users(name,login,pass_hash,role,department,position,created_at) VALUES(?,?,?,?,?,?,?)",
-                 (name, lg, auth.hash_password(pw), role, str(d.get("department", "")).strip(),
+                 (name, lg, auth.hash_password(pw), role, dept,
                   str(d.get("position", "")).strip(), db.now()))
     return {"user": auth.public(db.one("SELECT * FROM users WHERE id=?", (uid,)))}
 
@@ -162,6 +199,13 @@ def users_update(c):
             db.run(f"UPDATE users SET {k}=? WHERE id=?", (v, uid))
     if d.get("role") in ("admin", "boss", "head"):
         db.run("UPDATE users SET role=? WHERE id=?", (d["role"], uid))
+    cur = db.one("SELECT role, department FROM users WHERE id=?", (uid,))
+    if cur["role"] == "head":
+        if not cur["department"]:
+            raise ApiError("Bo'lim boshlig'i uchun bo'limni tanlang")
+        _add_department(cur["department"])
+    elif cur["department"]:
+        db.run("UPDATE users SET department='' WHERE id=?", (uid,))
     if "active" in d:
         if uid == c["user"]["id"] and not d["active"]:
             raise ApiError("O'zingizni o'chira olmaysiz")
@@ -563,6 +607,8 @@ routes = [
     Route("/api/logout", logout, methods=["POST"]),
     Route("/api/users", users_list, methods=["GET"]), Route("/api/users", users_create, methods=["POST"]),
     Route("/api/users/{id:int}", users_update, methods=["PUT"]),
+    Route("/api/departments", departments_get, methods=["GET"]), Route("/api/departments", departments_post, methods=["POST"]),
+    Route("/api/departments/delete", departments_delete, methods=["POST"]),
     Route("/api/settings", settings_get, methods=["GET"]), Route("/api/settings", settings_put, methods=["PUT"]),
     Route("/api/memory/reindex", memory_reindex, methods=["POST"]),
     Route("/api/upload", upload, methods=["POST"]), Route("/api/files/{id:int}", file_get),

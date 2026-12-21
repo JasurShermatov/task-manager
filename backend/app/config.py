@@ -59,3 +59,5 @@ DEFAULT_SETTINGS = {
     "company_name": os.environ.get("COMPANY_NAME", "TXT"),
 }
 SECRET_KEYS = {"anthropic_api_key", "openai_api_key"}
+# Boshlang'ich bo'limlar ro'yxati (admin Xodimlar sahifasida qo'shadi/o'chiradi)
+DEFAULT_DEPARTMENTS = ["Marketing", "Sotuv", "Qurilish", "Moliya", "HR", "Ta'minot", "Yuridik", "IT"]

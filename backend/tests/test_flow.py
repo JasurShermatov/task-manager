@@ -18,7 +18,13 @@ with TestClient(app) as c:
     for name, lg, role, dep in [("Xurshid aka", "boss", "boss", ""), ("Jasur Shermatov", "jasur", "head", "Marketing"),
                                 ("Parvina Karimova", "parvina", "head", "Moliya")]:
         s, r = call("POST", "/api/users", adm, json={"name": name, "login": lg, "password": "1234", "role": role, "department": dep}); assert s == 200, r
+    ds = [x["name"] for x in call("GET", "/api/departments", adm)[1]["departments"]]
+    assert "Marketing" in ds and "Qurilish" in ds and call("POST", "/api/users", adm, json={"name": "A", "login": "a1", "password": "1234", "role": "head"})[0] == 400
+    assert call("POST", "/api/departments", adm, json={"name": "  Sifat   nazorati "})[1]["name"] == "Sifat nazorati"
+    assert call("POST", "/api/departments/delete", adm, json={"name": "Marketing"})[0] == 400      # boshlig'i bor
+    assert call("POST", "/api/departments/delete", adm, json={"name": "Sifat nazorati"})[0] == 200
     boss = call("POST", "/api/login", json={"login": "boss", "password": "1234"})[1]["token"]
+    assert call("GET", "/api/departments", boss)[0] == 403
     jasur = call("POST", "/api/login", json={"login": "jasur", "password": "1234"})[1]["token"]
     parvina = call("POST", "/api/login", json={"login": "parvina", "password": "1234"})[1]["token"]
     # ruxsatlar

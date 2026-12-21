@@ -5,6 +5,7 @@ import { useApi, Pill, Avatar, Spinner, Empty, Modal } from "@/components/ui";
 
 const ROLE_LABEL = { admin: "Administrator", boss: "Rahbar", head: "Bo'lim boshlig'i" };
 const ROLE_ORDER = { boss: 0, head: 1, admin: 2 };
+const NEW = "__new__";
 const EMPTY = { name: "", login: "", password: "", role: "head", department: "", position: "", active: true };
 
 function UserForm({ initial, isEdit, isSelf, departments, onClose, onSaved }) {
@@ -13,6 +14,8 @@ function UserForm({ initial, isEdit, isSelf, departments, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
 
+  const [newDept, setNewDept] = useState(false);
+  const deptOptions = initial.department && !departments.includes(initial.department) ? [initial.department, ...departments] : departments;
   async function submit(e) {
     e.preventDefault();
     setErr("");
@@ -22,7 +25,7 @@ function UserForm({ initial, isEdit, isSelf, departments, onClose, onSaved }) {
     if (!name || !login) return setErr("Ism va login kerak");
     if (!isEdit && f.password.length < 4) return setErr("Parol kamida 4 belgi bo'lishi kerak");
     if (isEdit && f.password && f.password.length < 4) return setErr("Parol kamida 4 belgi bo'lishi kerak");
-    if (f.role === "head" && !department) return setErr("Bo'lim boshlig'i uchun bo'lim nomi kerak");
+    if (f.role === "head" && !department) return setErr(newDept ? "Yangi bo'lim nomini yozing" : "Bo'limni tanlang");
     setBusy(true);
     try {
       if (isEdit) {
@@ -67,18 +70,28 @@ function UserForm({ initial, isEdit, isSelf, departments, onClose, onSaved }) {
               <option value="admin">Administrator</option>
             </select>
           </div>
-          <div className="field">
-            <label className="label">Bo'lim{f.role === "head" ? " *" : ""}</label>
-            <input className="input" value={f.department} onChange={set("department")} list="adm-departments"
-              placeholder={f.role === "head" ? "Masalan: Marketing" : "Ixtiyoriy"} />
-            <datalist id="adm-departments">
-              {departments.map((d) => <option key={d} value={d} />)}
-            </datalist>
-          </div>
+          {f.role === "head" && (
+            <div className="field">
+              <label className="label" htmlFor="adm-dept">Bo'lim *</label>
+              <select id="adm-dept" className="select" value={newDept ? NEW : f.department}
+                onChange={(e) => {
+                  if (e.target.value === NEW) { setNewDept(true); setF((x) => ({ ...x, department: "" })); }
+                  else { setNewDept(false); setF((x) => ({ ...x, department: e.target.value })); }
+                }}>
+                <option value="">Bo'limni tanlang</option>
+                {deptOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+                <option value={NEW}>+ Yangi bo'lim qo'shish</option>
+              </select>
+              {newDept && (
+                <input className="input" style={{ marginTop: 8 }} value={f.department} onChange={set("department")} autoFocus
+                  placeholder="Yangi bo'lim nomi" aria-label="Yangi bo'lim nomi" />
+              )}
+            </div>
+          )}
         </div>
         <div className="field">
-          <label className="label">Lavozim</label>
-          <input className="input" value={f.position} onChange={set("position")} placeholder="Ixtiyoriy" />
+          <label className="label" htmlFor="adm-pos">Lavozim</label>
+          <input id="adm-pos" className="input" value={f.position} onChange={set("position")} placeholder="Ixtiyoriy, masalan: Marketing direktori" />
         </div>
         {isEdit && (
           <label className="adm-check">
@@ -107,7 +120,8 @@ export default function AdminUsers({ user }) {
       (a.department || "").localeCompare(b.department || "") ||
       (a.name || "").localeCompare(b.name || ""));
   }, [data]);
-  const departments = useMemo(() => [...new Set(users.map((u) => u.department).filter(Boolean))].sort(), [users]);
+  const deptQ = useApi("/api/departments");
+  const departments = useMemo(() => ((deptQ.data && deptQ.data.departments) || []).map((d) => d.name), [deptQ.data]);
   const bosses = users.filter((u) => u.role === "boss" && u.active).length;
   const heads = users.filter((u) => u.role === "head" && u.active).length;
   const onlyAdmins = users.length > 0 && users.every((u) => u.role === "admin");
@@ -176,14 +190,14 @@ export default function AdminUsers({ user }) {
 
       {modal && modal.mode === "add" && (
         <UserForm initial={EMPTY} isEdit={false} departments={departments}
-          onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />
+          onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); deptQ.reload(); }} />
       )}
       {modal && modal.mode === "edit" && (
         <UserForm
           initial={{ id: modal.u.id, name: modal.u.name || "", login: modal.u.login || "", password: "", role: modal.u.role,
             department: modal.u.department || "", position: modal.u.position || "", active: !!modal.u.active }}
           isEdit isSelf={modal.u.id === user.id} departments={departments}
-          onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />
+          onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); deptQ.reload(); }} />
       )}
     </div>
   );
