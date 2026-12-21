@@ -1,22 +1,22 @@
 .env
+.env.local
 node_modules
+.next
 dist
 __pycache__
 *.pyc
 .venv
+data/
 uploads/
 .pytest_cache
 *.db
-*.db-journal
+*.db-wal
+*.db-shm
 .DS_Store
-backend/test_uploads/
 
 # IDE va vaqtinchalik
 .idea/
 .vscode/
-Claude outputs/
-_smoke.py
-_v2*.tgz
 
 # sertifikatlar (maxfiy kalit)
 certs/*

@@ -1,0 +1,549 @@
+"""HTTP API (Starlette) + fon ishlari (muddat nazorati, manba sinxroni, xotira indeksi)."""
+import contextlib
+import json
+import mimetypes
+import secrets
+import threading
+import time
+from pathlib import Path
+
+import requests
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse, JSONResponse
+from starlette.middleware import Middleware
+from starlette.middleware.cors import CORSMiddleware
+from starlette.routing import Route
+
+from . import agent, auth, clock, config, db, group, memory, reports, sources, tasks
+
+
+class ApiError(Exception):
+    def __init__(self, msg, status=400):
+        self.msg, self.status = msg, status
+
+
+def api(*roles):
+    """Dekorator: token tekshiradi, JSON/formani o'qiydi, sinxron funksiyani thread-pool'da ishlatadi."""
+    def deco(fn):
+        async def handler(request: Request):
+            token = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.query_params.get("t", "")
+            data, uploads = {}, []
+            ctype = request.headers.get("content-type", "")
+            try:
+                if ctype.startswith("application/json"):
+                    data = await request.json()
+                elif ctype.startswith("multipart/form-data"):
+                    form = await request.form()
+                    for k, v in form.multi_items():
+                        if hasattr(v, "filename"):
+                            uploads.append((v.filename, v.content_type or "", await v.read()))
+                        else:
+                            data[k] = v
+            except Exception:
+                return JSONResponse({"error": "So'rov formati noto'g'ri"}, status_code=400)
+
+            def work():
+                user = auth.user_by_token(token) if roles != ("public",) else None
+                if roles != ("public",):
+                    if not user:
+                        raise ApiError("Kirish talab qilinadi", 401)
+                    if roles and user["role"] not in roles:
+                        raise ApiError("Ruxsat yo'q", 403)
+                return fn({"user": user, "data": data if isinstance(data, dict) else {}, "uploads": uploads,
+                           "path": request.path_params, "query": dict(request.query_params), "token": token})
+            try:
+                out = await run_in_threadpool(work)
+            except ApiError as e:
+                return JSONResponse({"error": e.msg}, status_code=e.status)
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            except Exception as e:
+                import traceback; traceback.print_exc()
+                return JSONResponse({"error": f"Ichki xatolik: {str(e)[:200]}"}, status_code=500)
+            return out if not isinstance(out, (dict, list)) else JSONResponse(out)
+        return handler
+    return deco
+
+
+# ---------------- auth ----------------
+@api("public")
+def login(c):
+    r = auth.login(str(c["data"].get("login", "")), str(c["data"].get("password", "")))
+    if not r:
+        raise ApiError("Login yoki parol noto'g'ri", 401)
+    return {"token": r[0], "user": r[1]}
+
+
+@api()
+def me(c):
+    return {"user": auth.public(c["user"]), "company": db.setting("company_name"), "mock": config.MOCK_LLM}
+
+
+@api()
+def me_update(c):
+    """Har kim o'z login va parolini o'zgartira oladi (joriy parol bilan tasdiqlanadi)."""
+    u, d = c["user"], c["data"]
+    if not auth.check_password(str(d.get("current_password", "")), u["pass_hash"]):
+        raise ApiError("Joriy parol noto'g'ri")
+    lg, pw = str(d.get("login", "")).strip(), str(d.get("password", ""))
+    if lg and lg != u["login"]:
+        if db.one("SELECT id FROM users WHERE login=? AND id<>?", (lg, u["id"])):
+            raise ApiError("Bu login band")
+        db.run("UPDATE users SET login=? WHERE id=?", (lg, u["id"]))
+    if pw:
+        if len(pw) < 4:
+            raise ApiError("Parol kamida 4 belgi")
+        db.run("UPDATE users SET pass_hash=? WHERE id=?", (auth.hash_password(pw), u["id"]))
+        db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], c["token"]))
+    return {"user": auth.public(db.one("SELECT * FROM users WHERE id=?", (u["id"],)))}
+
+
+@api()
+def logout(c):
+    db.run("DELETE FROM sessions WHERE token=?", (c["token"],))
+    return {"ok": True}
+
+
+# ---------------- admin: foydalanuvchilar ----------------
+@api("admin", "boss")
+def users_list(c):
+    return {"users": [auth.public(u) for u in db.q("SELECT * FROM users ORDER BY role, department, name")]}
+
+
+@api("admin")
+def users_create(c):
+    d = c["data"]
+    name, lg, pw, role = (str(d.get(k, "")).strip() for k in ("name", "login", "password", "role"))
+    if not name or not lg or len(pw) < 4 or role not in ("admin", "boss", "head"):
+        raise ApiError("Ism, login, parol (kamida 4 belgi) va rol kerak")
+    if role == "head" and not str(d.get("department", "")).strip():
+        raise ApiError("Bo'lim boshlig'i uchun bo'lim nomi kerak")
+    if db.one("SELECT id FROM users WHERE login=?", (lg,)):
+        raise ApiError("Bu login band")
+    uid = db.run("INSERT INTO users(name,login,pass_hash,role,department,position,created_at) VALUES(?,?,?,?,?,?,?)",
+                 (name, lg, auth.hash_password(pw), role, str(d.get("department", "")).strip(),
+                  str(d.get("position", "")).strip(), db.now()))
+    return {"user": auth.public(db.one("SELECT * FROM users WHERE id=?", (uid,)))}
+
+
+@api("admin")
+def users_update(c):
+    uid, d = int(c["path"]["id"]), c["data"]
+    u = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    if not u:
+        raise ApiError("Topilmadi", 404)
+    if str(d.get("login", "")).strip() and db.one("SELECT id FROM users WHERE login=? AND id<>?", (str(d["login"]).strip(), uid)):
+        raise ApiError("Bu login band")
+    if uid == c["user"]["id"] and d.get("role") not in (None, "", "admin"):
+        raise ApiError("O'z rolingizni o'zgartira olmaysiz")
+    for k in ("name", "login", "department", "position"):
+        if k not in d:
+            continue
+        v = str(d[k]).strip()
+        if v or k in ("department", "position"):
+            db.run(f"UPDATE users SET {k}=? WHERE id=?", (v, uid))
+    if d.get("role") in ("admin", "boss", "head"):
+        db.run("UPDATE users SET role=? WHERE id=?", (d["role"], uid))
+    if "active" in d:
+        if uid == c["user"]["id"] and not d["active"]:
+            raise ApiError("O'zingizni o'chira olmaysiz")
+        db.run("UPDATE users SET active=? WHERE id=?", (1 if d["active"] else 0, uid))
+        if not d["active"]:
+            db.run("DELETE FROM sessions WHERE user_id=?", (uid,))
+    if d.get("password"):
+        if len(str(d["password"])) < 4:
+            raise ApiError("Parol kamida 4 belgi")
+        db.run("UPDATE users SET pass_hash=? WHERE id=?", (auth.hash_password(str(d["password"])), uid))
+    return {"user": auth.public(db.one("SELECT * FROM users WHERE id=?", (uid,)))}
+
+
+# ---------------- admin: sozlamalar ----------------
+EDITABLE = ["company_name", "anthropic_api_key", "llm_model", "llm_fast_model", "web_search", "openai_api_key", "stt_model",
+            "embed_provider", "openai_embed_model", "ollama_url", "ollama_embed_model", "work_start", "work_end",
+            "work_days", "short_deadline_hours", "history_messages", "memory_top_k", "source_sync_minutes", "daily_report_time"]
+
+
+def _mask(v):
+    return ("••••" + v[-4:]) if v else ""
+
+
+@api("admin")
+def settings_get(c):
+    out = {k: db.setting(k) for k in EDITABLE}
+    for k in config.SECRET_KEYS:
+        out[k] = _mask(out[k])
+    return {"settings": out, "memory": memory.stats(),
+            "usage": db.q("SELECT u.name, g.model, SUM(g.input_tokens) input_tokens, SUM(g.output_tokens) output_tokens, "
+                          "SUM(g.calls) calls FROM usage g LEFT JOIN users u ON u.id=g.user_id "
+                          "WHERE g.day>=? GROUP BY g.user_id, g.model ORDER BY input_tokens DESC",
+                          (clock.local_now().strftime("%Y-%m-01"),))}
+
+
+@api("admin")
+def settings_put(c):
+    before = memory.model_name()
+    for k, v in c["data"].items():
+        if k not in EDITABLE:
+            continue
+        v = str(v).strip()
+        if k in config.SECRET_KEYS and (v.startswith("••••") or v == ""):
+            continue   # o'zgartirilmagan
+        db.set_setting(k, v)
+    if memory.model_name() != before:
+        memory.reindex_all()
+    return {"ok": True}
+
+
+@api("admin")
+def memory_reindex(c):
+    memory.reindex_all()
+    return {"ok": True, "memory": memory.stats()}
+
+
+# ---------------- fayllar ----------------
+def _save_upload(user, name, mime, raw):
+    if len(raw) > 30_000_000:
+        raise ApiError("Fayl 30 MB dan katta")
+    name = Path(name or "fayl").name
+    mime = mime or mimetypes.guess_type(name)[0] or "application/octet-stream"
+    p = config.UPLOAD_DIR / f"{secrets.token_hex(8)}_{name}"
+    p.write_bytes(raw)
+    fid = db.run("INSERT INTO files(owner_id,name,mime,path,size,created_at) VALUES(?,?,?,?,?,?)",
+                 (user["id"], name, mime, str(p), len(raw), db.now()))
+    return {"id": fid, "name": name, "mime": mime}
+
+
+@api()
+def upload(c):
+    if not c["uploads"]:
+        raise ApiError("Fayl yo'q")
+    return {"files": [_save_upload(c["user"], *u) for u in c["uploads"]]}
+
+
+@api()
+def file_get(c):
+    f = db.one("SELECT * FROM files WHERE id=?", (int(c["path"]["id"]),))
+    if not f or not Path(f["path"]).exists():
+        raise ApiError("Topilmadi", 404)
+    u = c["user"]
+    if u["role"] == "head" and f["owner_id"] != u["id"]:
+        # faqat o'ziga berilgan vazifaga biriktirilgan faylni ko'ra oladi
+        ok = any(f["id"] in (db.jload(t["file_ids"], []) or []) for t in db.q("SELECT file_ids FROM tasks WHERE assignee_id=?", (u["id"],)))
+        if not ok:
+            raise ApiError("Ruxsat yo'q", 403)
+    return FileResponse(f["path"], media_type=f["mime"], filename=f["name"], content_disposition_type="inline")
+
+
+@api()
+def transcribe(c):
+    key = db.setting("openai_api_key")
+    if not key:
+        raise ApiError("Ovozni matnga o'tkazish uchun OpenAI kaliti kerak (Admin → Sozlamalar)")
+    if not c["uploads"]:
+        raise ApiError("Audio yo'q")
+    name, mime, raw = c["uploads"][0]
+    r = requests.post("https://api.openai.com/v1/audio/transcriptions", timeout=120,
+                      headers={"Authorization": "Bearer " + key},
+                      files={"file": (name or "audio.webm", raw, mime or "audio/webm")},
+                      data={"model": db.setting("stt_model")})
+    if r.status_code != 200:
+        raise ApiError(f"Ovozni o'qib bo'lmadi: {r.text[:200]}")
+    return {"text": r.json().get("text", "")}
+
+
+# ---------------- chat ----------------
+@api("boss", "head")
+def chat_get(c):
+    rows = db.q("SELECT * FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT 200", (c["user"]["id"],))[::-1]
+    return {"messages": [agent.msg_view(m) for m in rows]}
+
+
+@api("boss", "head")
+def chat_post(c):
+    text = str(c["data"].get("text", ""))
+    fids = [int(x) for x in c["data"].get("file_ids", []) or []]
+    if not text.strip() and not fids:
+        raise ApiError("Xabar bo'sh")
+    return {"message": agent.chat_turn(c["user"], text, fids)}
+
+
+@api("boss", "head")
+def chat_clear(c):
+    db.run("UPDATE messages SET archived=1 WHERE user_id=?", (c["user"]["id"],))
+    return {"ok": True}
+
+
+@api("boss")
+def report_daily(c):
+    """Kunlik hisobotni hozir (qo'lda) olish."""
+    mid = reports.send(c["user"])
+    return {"message": agent.msg_view(db.one("SELECT * FROM messages WHERE id=?", (mid,)))}
+
+
+# ---------------- guruh ----------------
+@api("boss", "head")
+def group_get(c):
+    return group.state(c["user"])
+
+
+@api("boss", "head")
+def group_post(c):
+    return {"message": group.post(c["user"], str(c["data"].get("text", "")), [int(x) for x in c["data"].get("file_ids", []) or []])}
+
+
+@api("boss")
+def group_members(c):
+    return {"members": group.set_members(c["data"].get("user_ids", []) or [])}
+
+
+# ---------------- admin: xotira nazorati ----------------
+@api("admin")
+def admin_memory(c):
+    q, kind = c["query"].get("q", "").strip(), c["query"].get("kind", "").strip()
+    kinds = [kind] if kind in ("doc", "task", "fact") else ["doc", "task", "fact"]   # shaxsiy suhbatlar kirmaydi
+    results = []
+    if q:
+        results = [{"id": r["id"], "kind": r["kind"], "title": r["title"], "department": r["department"], "text": r["text"],
+                    "created": clock.fmt_local(r["created_at"]), "score": r["score"]}
+                   for r in memory.search({"id": -1, "role": "admin", "department": ""}, q, k=20, kinds=kinds)]
+    facts = [{"id": f["id"], "text": f["text"], "scope": f["scope"], "department": f["department"],
+              "user_name": f["user_name"] or "", "created": clock.fmt_local(f["created_at"])}
+             for f in db.q("SELECT f.*, u.name user_name FROM facts f LEFT JOIN users u ON u.id=f.created_by ORDER BY f.id DESC LIMIT 500")]
+    return {"stats": memory.stats(), "facts": facts, "results": results}
+
+
+@api("admin")
+def admin_fact_delete(c):
+    return {"ok": memory.forget_fact(c["user"], int(c["path"]["id"]))}
+
+
+# ---------------- vazifalar ----------------
+@api("boss", "head", "admin")
+def tasks_get(c):
+    u, qp = c["user"], c["query"]
+    if u["role"] == "head":
+        return {"tasks": tasks.list_tasks(assignee_id=u["id"], status=qp.get("status"), limit=200)}
+    return {"tasks": tasks.list_tasks(assignee_id=int(qp["assignee_id"]) if qp.get("assignee_id") else None,
+                                      department=qp.get("department"), status=qp.get("status"),
+                                      period=qp.get("period"), limit=300)}
+
+
+@api("boss")
+def tasks_post(c):
+    d = c["data"]
+    return {"task": tasks.create(c["user"], int(d.get("assignee_id", 0)), str(d.get("title", "")), str(d.get("description", "")),
+                                 deadline_hours=d.get("deadline_hours"), deadline_at=d.get("deadline_at"),
+                                 until_end_of_day=bool(d.get("until_end_of_day")), file_ids=d.get("file_ids") or [])}
+
+
+@api("head")
+def task_answer(c):
+    d = c["data"]
+    return {"task": tasks.answer(c["user"], int(c["path"]["id"]), str(d.get("text", "")), [int(x) for x in d.get("file_ids", []) or []])}
+
+
+@api("head")
+def task_draft(c):
+    t = tasks.get(int(c["path"]["id"]))
+    if not t or t["assignee_id"] != c["user"]["id"]:
+        raise ApiError("Topilmadi", 404)
+    return {"draft": agent.draft_answer(c["user"], t)}
+
+
+@api("boss")
+def task_decision(c):
+    return {"task": tasks.decision(c["user"], int(c["path"]["id"]), str(c["data"].get("action", "")), str(c["data"].get("comment", "")))}
+
+
+@api("boss", "admin")
+def dashboard(c):
+    period = c["query"].get("period", "month")
+    tasks.mark_overdue()
+    alerts = [tasks.view(t) for t in db.q(
+        "SELECT * FROM tasks WHERE status IN ('overdue','incomplete') ORDER BY deadline_at DESC LIMIT 100")]
+    heads = []
+    for s in tasks.all_stats(period):
+        cur = [tasks.view(t) for t in db.q(
+            "SELECT * FROM tasks WHERE assignee_id=? AND status<>'cancelled' ORDER BY id DESC LIMIT 6", (s["user_id"],))]
+        heads.append({**s, "recent": cur})
+    feed = [tasks.view(t) for t in db.q("SELECT * FROM tasks WHERE status IN ('done','late') ORDER BY answered_at DESC LIMIT 30")]
+    waiting = [tasks.view(t) for t in db.q("SELECT * FROM tasks WHERE status='open' ORDER BY deadline_at LIMIT 100")]
+    tot = {k: sum(h[k] for h in heads) for k in ("given", "done", "late", "incomplete", "overdue", "open", "failed")}
+    tot["pct_done"] = round(100 * (tot["done"] + tot["late"]) / tot["given"]) if tot["given"] else 0
+    return {"heads": heads, "alerts": alerts, "feed": feed, "waiting": waiting, "total": tot,
+            "period": clock.period_range(period)[2]}
+
+
+@api("boss", "admin", "head")
+def profile(c):
+    uid = int(c["path"]["id"])
+    u = c["user"]
+    if u["role"] == "head" and uid != u["id"]:
+        raise ApiError("Ruxsat yo'q", 403)
+    h = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    if not h:
+        raise ApiError("Topilmadi", 404)
+    period = c["query"].get("period", "month")
+    months = []
+    n = clock.local_now()
+    y, m = n.year, n.month
+    for _ in range(6):
+        key = f"{y}-{m:02d}"
+        months.append({"month": key, **tasks.stats_for(uid, key)})
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    return {"user": auth.public(h), "stats": tasks.stats_for(uid, period), "months": months[::-1],
+            "tasks": tasks.list_tasks(assignee_id=uid, period=period, limit=300)}
+
+
+@api()
+def poll(c):
+    u = c["user"]
+    out = {"last_message_id": (db.one("SELECT MAX(id) m FROM messages WHERE user_id=? AND archived=0", (u["id"],)) or {}).get("m") or 0}
+    if u["role"] != "admin":
+        out["group_member"] = group.is_member(u)
+        out["group_last_id"] = group.last_id() if out["group_member"] else 0
+    if u["role"] == "head":
+        out["open"] = db.one("SELECT COUNT(*) n FROM tasks WHERE assignee_id=? AND status IN ('open','overdue','incomplete')", (u["id"],))["n"]
+    else:
+        out["alerts"] = db.one("SELECT COUNT(*) n FROM tasks WHERE status IN ('overdue','incomplete')")["n"]
+    return out
+
+
+# ---------------- integratsiyalar ----------------
+@api("boss", "head", "admin")
+def sources_get(c):
+    return {"sources": [sources.public(s) for s in sources.visible(c["user"])],
+            "departments": sorted({h["department"] for h in tasks.heads() if h["department"]})}
+
+
+@api("boss", "head", "admin")
+def sources_post(c):
+    u, d = c["user"], c["data"]
+    dept = u["department"] if u["role"] == "head" else str(d.get("department", "")).strip()
+    if not dept:
+        raise ApiError("Bo'lim tanlang")
+    kind = str(d.get("kind", ""))
+    name = str(d.get("name", "")).strip()
+    cfg = {}
+    if kind == "gsheet":
+        cfg = {"url": str(d.get("url", "")).strip()}
+        if "docs.google.com/spreadsheets" not in cfg["url"]:
+            raise ApiError("Google Sheets havolasini kiriting")
+    elif kind == "api":
+        cfg = {"url": str(d.get("url", "")).strip(), "header_name": str(d.get("header_name", "")).strip(),
+               "header_value": str(d.get("header_value", "")).strip()}
+        if not cfg["url"].startswith(("http://", "https://")):
+            raise ApiError("API manzili http(s):// bilan boshlanishi kerak")
+    elif kind == "file":
+        if not c["uploads"]:
+            raise ApiError("Fayl tanlang")
+        f = _save_upload(u, *c["uploads"][0])
+        cfg = {"file_id": f["id"]}
+        name = name or f["name"]
+    else:
+        raise ApiError("Manba turi noto'g'ri")
+    if len(sources.visible({"role": "head", "department": dept})) >= 30:
+        raise ApiError("Bir bo'limga 30 tadan ko'p manba ulab bo'lmaydi")
+    sid = db.run("INSERT INTO sources(department,owner_id,kind,name,config,created_at) VALUES(?,?,?,?,?,?)",
+                 (dept, u["id"], kind, name or kind, json.dumps(cfg), db.now()))
+    return {"source": sources.public(sources.sync(sid))}
+
+
+def _own_source(c):
+    s = db.one("SELECT * FROM sources WHERE id=?", (int(c["path"]["id"]),))
+    if not s or (c["user"]["role"] == "head" and s["department"] != c["user"]["department"]):
+        raise ApiError("Topilmadi", 404)
+    return s
+
+
+@api("boss", "head", "admin")
+def source_sync(c):
+    return {"source": sources.public(sources.sync(_own_source(c)["id"]))}
+
+
+@api("boss", "head", "admin")
+def source_delete(c):
+    sources.delete(_own_source(c)["id"])
+    return {"ok": True}
+
+
+@api("boss", "head")
+def facts_get(c):
+    return {"facts": [{"id": f["id"], "text": f["text"], "scope": f["scope"], "department": f["department"]}
+                      for f in memory.facts_for(c["user"], 300)]}
+
+
+@api("boss", "head")
+def fact_delete(c):
+    return {"ok": memory.forget_fact(c["user"], int(c["path"]["id"]))}
+
+
+# ---------------- fon ishlari ----------------
+def _background():
+    last_sync = 0.0
+    while True:
+        try:
+            tasks.mark_overdue()
+            reports.tick()
+            every = max(int(db.setting("source_sync_minutes", "15") or 15), 2) * 60
+            if time.time() - last_sync > every:
+                last_sync = time.time()
+                for s in db.q("SELECT id FROM sources WHERE kind IN ('gsheet','api')"):
+                    sources.sync(s["id"])
+        except Exception as e:
+            print("[fon] xato:", repr(e)[:200])
+        time.sleep(30)
+
+
+async def health(request):
+    return JSONResponse({"ok": True, "service": "task-manager-api"})
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app):
+    db.init()
+    auth.ensure_admin()
+    memory.start_worker()
+    threading.Thread(target=_background, daemon=True).start()
+    yield
+
+
+routes = [
+    Route("/api/login", login, methods=["POST"]),
+    Route("/api/me", me, methods=["GET"]), Route("/api/me", me_update, methods=["PUT"]),
+    Route("/api/logout", logout, methods=["POST"]),
+    Route("/api/users", users_list, methods=["GET"]), Route("/api/users", users_create, methods=["POST"]),
+    Route("/api/users/{id:int}", users_update, methods=["PUT"]),
+    Route("/api/settings", settings_get, methods=["GET"]), Route("/api/settings", settings_put, methods=["PUT"]),
+    Route("/api/memory/reindex", memory_reindex, methods=["POST"]),
+    Route("/api/upload", upload, methods=["POST"]), Route("/api/files/{id:int}", file_get),
+    Route("/api/transcribe", transcribe, methods=["POST"]),
+    Route("/api/chat", chat_get, methods=["GET"]), Route("/api/chat", chat_post, methods=["POST"]),
+    Route("/api/chat/clear", chat_clear, methods=["POST"]),
+    Route("/api/report/daily", report_daily, methods=["POST"]),
+    Route("/api/group", group_get, methods=["GET"]), Route("/api/group", group_post, methods=["POST"]),
+    Route("/api/group/members", group_members, methods=["PUT"]),
+    Route("/api/admin/memory", admin_memory), Route("/api/admin/facts/{id:int}", admin_fact_delete, methods=["DELETE"]),
+    Route("/api/tasks", tasks_get, methods=["GET"]), Route("/api/tasks", tasks_post, methods=["POST"]),
+    Route("/api/tasks/{id:int}/answer", task_answer, methods=["POST"]),
+    Route("/api/tasks/{id:int}/draft", task_draft, methods=["POST"]),
+    Route("/api/tasks/{id:int}/decision", task_decision, methods=["POST"]),
+    Route("/api/dashboard", dashboard), Route("/api/profile/{id:int}", profile), Route("/api/poll", poll),
+    Route("/api/sources", sources_get, methods=["GET"]), Route("/api/sources", sources_post, methods=["POST"]),
+    Route("/api/sources/{id:int}/sync", source_sync, methods=["POST"]),
+    Route("/api/sources/{id:int}", source_delete, methods=["DELETE"]),
+    Route("/api/facts", facts_get), Route("/api/facts/{id:int}", fact_delete, methods=["DELETE"]),
+    Route("/", health), Route("/api/health", health),
+]
+
+_cors = [Middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])]
+try:   # FastAPI o'rnatilgan bo'lsa — FastAPI ilovasi (FastAPI Starlette ustiga qurilgan, yo'nalishlar bir xil)
+    from fastapi import FastAPI
+    app = FastAPI(title="Task Manager AI", routes=routes, lifespan=lifespan, middleware=_cors,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+except ImportError:
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=_cors)

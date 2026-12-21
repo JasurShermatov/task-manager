@@ -1,0 +1,142 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { get, post, put, getToken, setToken } from "@/lib/api";
+import { Avatar, Modal, Spinner } from "@/components/ui";
+import Login from "@/components/views/Login";
+import Chat from "@/components/views/Chat";
+import BossDashboard from "@/components/views/BossDashboard";
+import Profile from "@/components/views/Profile";
+import MyTasks from "@/components/views/MyTasks";
+import Sources from "@/components/views/Sources";
+import AdminUsers from "@/components/views/AdminUsers";
+import AdminSettings from "@/components/views/AdminSettings";
+import AdminMemory from "@/components/views/AdminMemory";
+import Group from "@/components/views/Group";
+
+const NAV = {
+  boss: [["dashboard", "Nazorat"], ["chat", "AI chat"], ["group", "Guruh"], ["sources", "Integratsiyalar"]],
+  head: [["tasks", "Vazifalarim"], ["chat", "AI yordamchi"], ["group", "Guruh"], ["sources", "Integratsiyalar"], ["profile", "Mening natijam"]],
+  admin: [["users", "Xodimlar"], ["settings", "Sozlamalar"], ["memory", "Xotira"], ["dashboard", "Nazorat"], ["sources", "Integratsiyalar"]],
+};
+const ROLE = { boss: "Rahbar", head: "Bo'lim boshlig'i", admin: "Administrator" };
+
+function Account({ user, onClose, onSaved }) {
+  const [login, setLogin] = useState(user.login);
+  const [password, setPassword] = useState("");
+  const [current, setCurrent] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true); setErr("");
+    try {
+      const r = await put("/api/me", { login, password, current_password: current });
+      onSaved(r.user);
+    } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
+  }
+  return (
+    <Modal title="Hisobim" onClose={onClose}>
+      <form className="col" onSubmit={save}>
+        <div className="field"><label className="label">Login</label>
+          <input className="input" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" /></div>
+        <div className="field"><label className="label">Yangi parol</label>
+          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder="O'zgartirmasangiz bo'sh qoldiring" />
+          <div className="hint">Kamida 4 belgi</div></div>
+        <div className="field"><label className="label">Joriy parol</label>
+          <input className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" /></div>
+        {err && <div className="err">{err}</div>}
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button type="button" className="btn" onClick={onClose}>Bekor qilish</button>
+          <button className="btn primary" disabled={busy || !current || !login}>{busy ? "Saqlanmoqda…" : "Saqlash"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [company, setCompany] = useState("");
+  const [ready, setReady] = useState(false);
+  const [view, setView] = useState({ name: "", params: {} });
+  const [badge, setBadge] = useState({});
+  const [account, setAccount] = useState(false);
+
+  const go = useCallback((name, params = {}) => setView({ name, params }), []);
+
+  const enter = useCallback((u, comp) => {
+    setUser(u);
+    if (comp !== undefined) setCompany(comp);
+    setView({ name: NAV[u.role][0][0], params: {} });
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      if (getToken()) {
+        try { const r = await get("/api/me"); enter(r.user, r.company); } catch {}
+      }
+      setReady(true);
+    })();
+    const out = () => setUser(null);
+    window.addEventListener("tm-logout", out);
+    return () => window.removeEventListener("tm-logout", out);
+  }, [enter]);
+
+  useEffect(() => {
+    if (!user) return;
+    let stop = false;
+    const tick = async () => { try { const r = await get("/api/poll"); if (!stop) setBadge(r); } catch {} };
+    tick();
+    const t = setInterval(tick, 8000);
+    return () => { stop = true; clearInterval(t); };
+  }, [user]);
+
+  async function logout() {
+    try { await post("/api/logout"); } catch {}
+    setToken(""); setUser(null);
+  }
+
+  if (!ready) return <div className="login-wrap"><Spinner /></div>;
+  if (!user) return <Login onLogin={async (u) => { let c = ""; try { c = (await get("/api/me")).company; } catch {} enter(u, c); }} />;
+
+  const count = (name) => (name === "tasks" ? badge.open : name === "dashboard" ? badge.alerts : 0);
+  let seen = 0;
+  try { seen = Number(window.localStorage.getItem("tm_group_seen") || 0); } catch {}
+  const groupUnread = view.name !== "group" && (badge.group_last_id || 0) > seen;
+  const navItems = NAV[user.role].filter(([name]) => name !== "group" || user.role === "boss" || badge.group_member);
+  let body = null;
+  if (view.name === "chat") body = <Chat user={user} />;
+  else if (view.name === "dashboard") body = <BossDashboard user={user} go={go} />;
+  else if (view.name === "profile") body = <Profile user={user} userId={view.params.id || user.id} go={go} />;
+  else if (view.name === "tasks") body = <MyTasks user={user} />;
+  else if (view.name === "sources") body = <Sources user={user} />;
+  else if (view.name === "users") body = <AdminUsers user={user} />;
+  else if (view.name === "settings") body = <AdminSettings user={user} />;
+  else if (view.name === "memory") body = <AdminMemory user={user} />;
+  else if (view.name === "group") body = <Group user={user} />;
+
+  return (
+    <div className="shell">
+      <aside className="side">
+        <div className="brand"><div className="brand-mark">{(company || "TM").slice(0, 2).toUpperCase()}</div><span>{company || "Task Manager"}</span></div>
+        {navItems.map(([name, label]) => (
+          <button key={name} className={`nav ${view.name === name ? "active" : ""}`} onClick={() => go(name)}>
+            {label}
+            {count(name) > 0 && <span className="count">{count(name)}</span>}
+            {name === "group" && groupUnread && <span className="count" title="Yangi xabar">•</span>}
+          </button>
+        ))}
+        <div className="side-foot">
+          <button className="btn ghost icon" style={{ padding: 0, borderRadius: "50%" }} onClick={() => setAccount(true)} title="Hisobim — login va parolni o'zgartirish"><Avatar name={user.name} /></button>
+          <div className="grow who" style={{ cursor: "pointer" }} onClick={() => setAccount(true)} title="Hisobim">
+            <div style={{ fontWeight: 600, lineHeight: 1.2 }}>{user.name}</div>
+            <div className="small muted">{user.role === "head" ? user.department : ROLE[user.role]}</div>
+          </div>
+          <button className="btn ghost sm" onClick={logout} title="Chiqish">Chiqish</button>
+        </div>
+      </aside>
+      <main className="main">{body}</main>
+      {account && <Account user={user} onClose={() => setAccount(false)} onSaved={(u) => { setUser(u); setAccount(false); }} />}
+    </div>
+  );
+}

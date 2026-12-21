@@ -1,0 +1,250 @@
+"""AI «miya»: har foydalanuvchining chati. Rahbar chatida vazifani ajratib bo'lim boshlig'iga yuboradi,
+ma'lumotdan (integratsiyalar, vazifalar, xotira, internet) javob beradi."""
+import json
+
+from . import clock, db, llm, memory, sources, tasks
+
+
+def _tools(user: dict):
+    t = []
+    if user["role"] == "boss":
+        t.append({
+            "name": "create_task",
+            "description": "Bo'lim boshlig'iga vazifa/topshiriq/savol yuboradi. Rahbar kimgadir (ismi yoki bo'limi bilan) "
+                           "ish buyurganda yoki undan nimadir so'raganda chaqiriladi.",
+            "input_schema": {"type": "object", "properties": {
+                "assignee_id": {"type": "integer", "description": "Bo'lim boshlig'i id'si (ro'yxatdan)"},
+                "title": {"type": "string", "description": "Qisqa sarlavha (10 so'zgacha)"},
+                "description": {"type": "string", "description": "Rahbar so'zlari bilan to'liq topshiriq"},
+                "deadline_hours": {"type": "number", "description": "Muddat ish soatlarida (qisqa aniq savol uchun)"},
+                "deadline_at": {"type": "string", "description": "Aniq muddat, mahalliy vaqt 'YYYY-MM-DD HH:MM' (rahbar aytgan bo'lsa)"},
+                "until_end_of_day": {"type": "boolean", "description": "true — bugungi ish kuni oxirigacha"}},
+                "required": ["assignee_id", "title", "description"]}})
+    if user["role"] == "head":
+        t.append({
+            "name": "submit_answer",
+            "description": "Bo'lim boshlig'ining javobini (shu xabardagi fayllari bilan) rahbar bergan vazifaga topshiradi. "
+                           "Javob AI tomonidan tekshiriladi va natija rahbarga boradi.",
+            "input_schema": {"type": "object", "properties": {
+                "task_id": {"type": "integer", "description": "Ochiq vazifa id'si (ro'yxatdan)"},
+                "text": {"type": "string", "description": "Foydalanuvchining javobi — o'z so'zlari bilan, to'liq"}},
+                "required": ["task_id", "text"]}})
+    t += [
+        {"name": "task_stats",
+         "description": "Vazifalar statistikasi: nechta berildi, bajarildi, kechikdi, to'liq emas, javobsiz. "
+                        "Bo'lim boshlig'i faqat o'zinikini oladi.",
+         "input_schema": {"type": "object", "properties": {
+             "period": {"type": "string", "description": "today | week | month | all | YYYY-MM"},
+             "department": {"type": "string"}, "user_id": {"type": "integer"}}}},
+        {"name": "list_tasks",
+         "description": "Vazifalar ro'yxati (matni, holati, javobi, AI bahosi bilan).",
+         "input_schema": {"type": "object", "properties": {
+             "status": {"type": "string", "description": "open | overdue | incomplete | done | late | failed | finished"},
+             "assignee_id": {"type": "integer"}, "department": {"type": "string"},
+             "period": {"type": "string"}, "limit": {"type": "integer"}}}},
+        {"name": "search_memory",
+         "description": "Xotiradan qidiradi: ulangan hujjat/jadval bo'laklari, oldingi suhbatlar, vazifalar va javoblar, "
+                        "eslab qolingan faktlar. Matnli ma'lumot va «avval nima degandik» savollari uchun.",
+         "input_schema": {"type": "object", "properties": {
+             "query": {"type": "string"},
+             "kinds": {"type": "array", "items": {"type": "string", "enum": ["doc", "msg", "task", "fact"]}}},
+             "required": ["query"]}},
+        {"name": "describe_data",
+         "description": "Ulangan manbalardagi jadvallar ro'yxati: nomi, ustunlari, namunaviy qatorlar. sql_query'dan OLDIN chaqir.",
+         "input_schema": {"type": "object", "properties": {}}},
+        {"name": "sql_query",
+         "description": "Ulangan jadvallar ustida faqat-o'qish SQLite SELECT. Har qanday son, yig'indi, sanash, "
+                        "taqqoslash SHU orqali hisoblanadi — hech qachon boshdan hisoblama.",
+         "input_schema": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]}},
+        {"name": "remember",
+         "description": "Kelajakdagi suhbatlar uchun muhim, barqaror faktni uzoq xotiraga yozadi "
+                        "(kompaniya tuzilmasi, qaror, afzallik, atama). Vaqtinchalik narsalarni yozma.",
+         "input_schema": {"type": "object", "properties": {
+             "text": {"type": "string"},
+             "scope": {"type": "string", "enum": ["user", "department", "company"]}}, "required": ["text"]}},
+    ]
+    if db.setting("web_search", "1") == "1":
+        t.append({"type": "web_search_20250305", "name": "web_search", "max_uses": 5})
+    return t
+
+
+def _execute(user: dict, created: list, file_ids=None):
+    def run(name, inp):
+        if name == "create_task":
+            if user["role"] != "boss":
+                return {"error": "Faqat rahbar vazifa bera oladi"}
+            try:
+                t = tasks.create(user, int(inp["assignee_id"]), inp.get("title", ""), inp.get("description", ""),
+                                 deadline_hours=inp.get("deadline_hours"), deadline_at=inp.get("deadline_at"),
+                                 until_end_of_day=bool(inp.get("until_end_of_day")))
+            except Exception as e:
+                return {"error": str(e)}
+            created.append(t)
+            return {"ok": True, "task_id": t["id"], "assignee": t["assignee"], "department": t["department"],
+                    "deadline": t["deadline"]}
+        if name == "submit_answer":
+            if user["role"] != "head":
+                return {"error": "Faqat bo'lim boshlig'i javob topshiradi"}
+            try:
+                t = tasks.answer(user, int(inp["task_id"]), inp.get("text", ""), file_ids or [])
+            except Exception as e:
+                return {"error": str(e)}
+            created.append(t)
+            return {"ok": True, "status": t["label"], "complete": t["status"] != "incomplete", "ai_comment": t["ai_comment"]}
+        if name == "task_stats":
+            if user["role"] == "head":
+                return {"stats": [{"name": user["name"], "department": user["department"],
+                                   **tasks.stats_for(user["id"], inp.get("period") or "month")}]}
+            return {"stats": tasks.all_stats(inp.get("period") or "month", inp.get("department"), inp.get("user_id"))}
+        if name == "list_tasks":
+            aid = user["id"] if user["role"] == "head" else inp.get("assignee_id")
+            dep = None if user["role"] == "head" else inp.get("department")
+            rows = tasks.list_tasks(aid, dep, inp.get("status"), inp.get("period"), min(int(inp.get("limit") or 30), 100))
+            keep = ("id", "title", "description", "assignee", "department", "label", "created", "deadline", "answered",
+                    "answer_text", "ai_comment")
+            return {"tasks": [{k: r[k] for k in keep} for r in rows]}
+        if name == "search_memory":
+            rows = memory.search(user, inp.get("query", ""), k=12, kinds=inp.get("kinds"))
+            return {"results": [{"tur": r["kind"], "sarlavha": r["title"], "bolim": r["department"],
+                                 "sana": clock.fmt_local(r["created_at"]), "matn": r["text"][:1500]} for r in rows]}
+        if name == "describe_data":
+            return sources.describe_data(user)
+        if name == "sql_query":
+            return sources.sql_query(user, inp.get("sql", ""))
+        if name == "remember":
+            fid = memory.remember(user, inp.get("text", ""), inp.get("scope") or "user")
+            return {"ok": bool(fid)}
+        return {"error": f"Noma'lum tool: {name}"}
+    return run
+
+
+def _system(user: dict, query: str) -> str:
+    company = db.setting("company_name", "Kompaniya")
+    now = clock.local_now()
+    days = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
+    p = [f"Sen «{company}» kompaniyasining ichki AI yordamchisisan — boshqaruv «miyasi».",
+         f"Hozir: {now.strftime('%Y-%m-%d %H:%M')} ({days[now.weekday()]}), vaqt mintaqasi Asia/Tashkent. "
+         f"Ish vaqti {db.setting('work_start')}–{db.setting('work_end')}.",
+         f"Suhbatdoshing: {user['name']}" + (f", {user['department']} bo'limi boshlig'i" if user["role"] == "head" else " — kompaniya rahbari (boss)") + "."]
+    if user["role"] == "boss":
+        hs = tasks.heads()
+        p.append("BO'LIM BOSHLIQLARI (vazifa faqat shularga beriladi):\n" + "\n".join(
+            f"- id={h['id']}: {h['name']} ({h['department']})" for h in hs) if hs else "Bo'lim boshliqlari hali qo'shilmagan.")
+        p.append(f"""VAZIFA BERISH QOIDASI:
+1. Rahbar bo'lim boshlig'iga ismi, familiyasi yoki bo'limi bilan murojaat qilib ish buyursa, nimadir so'rasa yoki topshiriq bersa — bu VAZIFA: darhol create_task chaqir. Tasdiq so'rab o'tirma.
+2. Kimga ekani aniq bo'lmasa (ism ro'yxatda yo'q yoki ikki kishiga mos) — taxmin qilma, qisqa qilib so'ra.
+3. Bir necha kishiga aytilsa — har biriga alohida create_task. «Hammaga» desa — hamma bo'lim boshliqlariga.
+4. description — rahbarning o'z so'zlari, hech narsa qo'shmay va qisqartirmay.
+5. Muddat: rahbar aytgan bo'lsa shuni qo'y (deadline_at yoki deadline_hours). Aytmagan bo'lsa: qisqa aniq savol (raqam, holat, ha/yo'q) — deadline_hours={db.setting('short_deadline_hours')}; kattaroq ish — until_end_of_day=true.
+6. Vazifa yuborilgach bir gap bilan tasdiqla: kimga, nima, muddat qachon.
+7. Rahbar hech kimning ismini aytmay savol bersa — bu senga savol: o'zing ma'lumotdan javob ber.""")
+    else:
+        p.append("Sen shu bo'lim boshlig'ining shaxsiy yordamchisisan: uning bo'limi ma'lumotlari, vazifalari va internet "
+                 "asosida tahlil qilasan, strategiya va yechim taklif qilasan. Boshqa bo'limlar ma'lumotiga kirishing yo'q.")
+        ot = tasks.open_for(user["id"])
+        if ot:
+            p.append("RAHBAR BERGAN OCHIQ VAZIFALAR:\n" + "\n".join(
+                f"- #{t['id']}: {t['title']} — {t['description'][:300]} (muddat {clock.fmt_local(t['deadline_at'])}, holat: {tasks.LABEL.get(t['status'])})"
+                for t in ot))
+        p.append("""VAZIFA TOPSHIRISH QOIDASI:
+1. Foydalanuvchi ochiq vazifalardan biriga javob, hisobot yoki dalil (fayl, rasm) yozsa — bu TOPSHIRISH: submit_answer chaqir. text — uning o'z so'zlari to'liq, o'zingdan hech narsa qo'shma va tahrirlama.
+2. Qaysi vazifaga ekani aniq bo'lmasa (bir nechta ochiq vazifa bor va matndan bilinmasa) — qisqa qilib so'ra.
+3. Natijani ayt: qabul qilindi yoki to'liq emas (AI izohi bilan — nima yetishmaydi).
+4. Foydalanuvchi javobni tayyorlashda yordam so'rasa (masalan «ma'lumotdan qoralama tayyorla») — ma'lumotdan tayyorlab ko'rsat, lekin u tasdiqlamaguncha topshirma.
+5. Oddiy savol yoki suhbat — topshirish emas.""")
+    p.append("""MA'LUMOT BILAN ISHLASH:
+- Kompaniya raqamlari (sotuv, to'lov, qarzdorlik, soni, summasi) FAQAT describe_data → sql_query orqali olinadi. Hech qachon taxmin qilma va boshdan hisoblama.
+- Har bir raqam yonida manbasini ayt (manba nomi va oxirgi yangilanish vaqti).
+- Ma'lumot ulangan manbalarda bo'lmasa, ochiq ayt: «bu ma'lumot ulangan manbalarda yo'q» — va qaysi manba ulanishi kerakligini ayt.
+- Vazifalar bo'yicha savollar (kim nechta bajardi/bajarmadi) — task_stats / list_tasks.
+- Oldingi suhbat, hujjat matni, qarorlar — search_memory.
+- Strategiya, bozor, «dunyoda/O'zbekistonda qanday qilishyapti» savollarida web_search ishlat va ichki ma'lumot bilan birlashtir: avval bizdagi holat (raqam bilan), keyin tashqi tajriba, keyin aniq tavsiya.
+- Muhim va barqaror faktlarni remember bilan saqla.
+HECH QACHON quruq «bilmayman» dema. Avval hamma yo'lni sinab ko'r: search_memory, describe_data/sql_query, list_tasks/task_stats, web_search. Shunda ham topilmasa: nimani tekshirganingni, aynan nima yetishmasligini va eng tez yo'lni ayt (qaysi manba ulanishi kerak, yoki kimdan so'rash kerak). Rahbar bilan gaplashayotgan bo'lsang — kerakli ma'lumotni tegishli bo'lim boshlig'idan vazifa qilib so'rab berishni taklif qil.
+USLUB: muloyim va hurmat bilan («siz»), foydalanuvchi tilida (odatda o'zbekcha). Avval javobning o'zi, keyin tafsilot. Qisqa, aniq, raqam bilan. Keraksiz kirish so'zlarisiz, maqtovsiz.""")
+    facts = memory.facts_for(user)
+    if facts:
+        p.append("UZOQ XOTIRA (avval eslab qolingan faktlar):\n" + "\n".join(f"- {f['text']}" for f in facts))
+    try:
+        hits = memory.search(user, query, k=int(db.setting("memory_top_k", "10") or 10)) if query.strip() else []
+    except Exception:
+        hits = []
+    if hits:
+        p.append("XOTIRADAN SHU SAVOLGA TEGISHLI BO'LAKLAR (avtomatik topildi; raqam uchun baribir sql_query ishlat):\n" + "\n".join(
+            f"[{h['kind']} · {h['title'] or '-'} · {clock.fmt_local(h['created_at'])}] {h['text'][:700]}" for h in hits))
+    return "\n\n".join(p)
+
+
+def _history(user_id: int):
+    n = int(db.setting("history_messages", "30") or 30)
+    rows = db.q("SELECT role, content FROM messages WHERE user_id=? AND archived=0 ORDER BY id DESC LIMIT ?", (user_id, n))[::-1]
+    msgs = []
+    for r in rows:
+        if msgs and msgs[-1]["role"] == r["role"]:
+            msgs[-1]["content"] += "\n\n" + r["content"]
+        else:
+            msgs.append({"role": r["role"], "content": r["content"]})
+    while msgs and msgs[0]["role"] != "user":
+        msgs.pop(0)
+    return msgs
+
+
+def msg_view(m: dict) -> dict:
+    meta = db.jload(m.get("meta"), {}) or {}
+    files = [f for f in (db.one("SELECT id,name,mime FROM files WHERE id=?", (x,)) for x in meta.get("file_ids", [])) if f]
+    cards = [tasks.view(t) for t in (tasks.get(i) for i in meta.get("task_ids", [])) if t]
+    return {"id": m["id"], "role": m["role"], "content": m["content"], "at": clock.fmt_local(m["created_at"]),
+            "kind": meta.get("kind", ""), "color": meta.get("color", ""), "files": files, "tasks": cards}
+
+
+def chat_turn(user: dict, text: str, file_ids=None) -> dict:
+    text = (text or "").strip()
+    file_ids = file_ids or []
+    history = _history(user["id"])
+    names = [f["name"] for f in (db.one("SELECT name FROM files WHERE id=?", (x,)) for x in file_ids) if f]
+    stored = text + ("\n" + " ".join(f"[fayl: {n}]" for n in names) if names else "")
+    db.run("INSERT INTO messages(user_id,role,content,meta,created_at) VALUES(?,?,?,?,?)",
+           (user["id"], "user", stored, json.dumps({"file_ids": file_ids}), db.now()))
+    content = [{"type": "text", "text": text or "(fayl yuborildi)"}] + tasks.file_blocks(file_ids)
+    if history and history[-1]["role"] == "user":
+        history.append({"role": "assistant", "content": "(javob berilmagan)"})
+    messages = history + [{"role": "user", "content": content}]
+    created = []
+    try:
+        reply = llm.run_agent(_system(user, text), messages, _tools(user), _execute(user, created, file_ids), user_id=user["id"])
+    except llm.LLMError as e:
+        reply = f"⚠️ {e}"
+    except Exception as e:
+        reply = f"⚠️ Ichki xatolik: {str(e)[:200]}"
+    mid = db.run("INSERT INTO messages(user_id,role,content,meta,created_at) VALUES(?,?,?,?,?)",
+                 (user["id"], "assistant", reply, json.dumps({"task_ids": [t["id"] for t in created]}), db.now()))
+    # suhbat ham xotiraga tushadi (shaxsiy: faqat egasi topadi)
+    if len(stored) > 15:
+        memory.add("msg", f"{user['name']}: {stored}", ref=f"u{user['id']}", user_id=user["id"], title="Suhbat")
+    if len(reply) > 40 and not reply.startswith("⚠️"):
+        memory.add("msg", f"AI javobi: {reply}", ref=f"u{user['id']}", user_id=user["id"], title="Suhbat")
+    for fid in file_ids:   # chatga yuklangan fayl matni ham shaxsiy xotiraga
+        f = db.one("SELECT * FROM files WHERE id=?", (fid,))
+        if f:
+            try:
+                from pathlib import Path
+                t = sources.file_text(f["name"], Path(f["path"]).read_bytes())
+                if t.strip():
+                    memory.add("doc", t[:200_000], ref=f"file{fid}", user_id=user["id"], title=f["name"])
+            except Exception:
+                pass
+    return msg_view(db.one("SELECT * FROM messages WHERE id=?", (mid,)))
+
+
+def draft_answer(user: dict, task: dict) -> str:
+    """Xodim uchun javob qoralamasi: ulangan ma'lumotdan tayyorlaydi, xodim tekshirib yuboradi."""
+    q = f"{task['title']}\n{task['description']}"
+    system = _system(user, q) + ("\n\nHOZIRGI ISH: rahbar bergan vazifaga JAVOB QORALAMASI tayyorla. Faqat ulangan ma'lumotdan "
+                                 "(describe_data, sql_query, search_memory) foydalan. Qoralama rahbarga to'g'ridan-to'g'ri "
+                                 "yuboriladigan matn bo'lsin: qisqa, raqamlar bilan, manbasi ko'rsatilgan. Ma'lumot topilmasa, "
+                                 "nima yetishmasligini bir gap bilan ayt — to'qima.")
+    tools = [t for t in _tools(user) if t.get("name") in ("describe_data", "sql_query", "search_memory", "list_tasks")]
+    try:
+        return llm.run_agent(system, [{"role": "user", "content": f"Vazifa: {q}"}], tools, _execute(user, []), user_id=user["id"])
+    except llm.LLMError as e:
+        return f"⚠️ {e}"

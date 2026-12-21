@@ -1,0 +1,6 @@
+__pycache__
+*.pyc
+.venv
+data
+.env
+tests/__pycache__

@@ -1,0 +1,68 @@
+/* Guruh chati (.grp-*) + chat ko'rinishlariga umumiy qo'shimchalar (hisobot kartasi, mobil) */
+
+/* ---- guruh ---- */
+.grp-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; max-width: 82%; }
+.grp-row.cont { margin-top: -12px; }               /* ketma-ket xabar: ism takrorlanmaydi, oraliq kichik */
+.chat-msg.user.grp-cont { margin-top: -12px; }
+.grp-av { flex: none; width: 34px; }
+.grp-body { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.grp-name { font-size: 12.5px; line-height: 1.2; }
+.grp-name b { font-weight: 650; }
+.grp-name span { color: var(--text-3); margin-left: 6px; }
+.grp-bubble { background: var(--surface); border: 1px solid var(--line); padding: 9px 13px; border-radius: 4px 16px 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.grp-row.cont .grp-bubble { border-radius: 16px; }
+.grp-body .chat-att { align-items: flex-start; }
+.grp-body .chat-imgs { justify-content: flex-start; }
+.grp-body .chat-time, .grp-ai .chat-time { margin-top: 0; }
+.grp-sending { font-size: 11px; color: var(--text-3); }
+
+/* AI tizim qatori */
+.grp-ai { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--ink); border-radius: var(--radius-sm); font-size: 13.5px; min-width: 0; }
+.grp-ai-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.grp-ai .chat-mark { width: 24px; height: 24px; border-radius: 6px; font-size: 9px; }
+
+.grp-hint { text-align: center; color: var(--text-3); padding: 10vh 16px 12px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.grp-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .grow { min-width: 0; }
+
+/* a'zolar oynasi */
+.grp-list { display: flex; flex-direction: column; max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.grp-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 52px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.grp-item:last-child { border-bottom: 0; }
+.grp-item:hover { background: var(--surface-2); }
+.grp-item input { width: 18px; height: 18px; flex: none; accent-color: #0a0a0a; cursor: pointer; }
+
+/* ---- kunlik hisobot kartasi (AI chat) ---- */
+.chat-report { padding: 14px 16px; }
+.chat-report .md table { font-size: 13px; }
+/* jadval so'zlari bo'linib ketmasin — keng jadval o'z ichida gorizontal aylanadi */
+.chat .md th, .chat .md td { overflow-wrap: normal; word-break: normal; }
+.chat .md th { white-space: nowrap; }
+
+/* ---- mobil: chat va guruh ---- */
+@supports (height: 100dvh) {
+  .shell { height: 100dvh; }    /* telefon brauzerida manzil satri composer'ni yopib qo'ymasin */
+}
+.chat, .chat-scroll { overflow-x: hidden; }
+@media (max-width: 860px) {
+  .chat-head { flex-wrap: wrap; gap: 8px; }
+  .chat-head > .grow { flex-basis: 100%; }
+  .chat-head-actions { width: 100%; flex-wrap: wrap; }
+  .chat-head-actions .btn { height: 34px; flex: 1 1 auto; }
+  .chat-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .grp-sub { display: block; white-space: nowrap; }
+  .chat-input { font-size: 16px; }             /* iOS fokusda kattalashtirmasin */
+  .chat-box .btn.icon { width: 40px; height: 40px; font-size: 17px; }
+  .chat-box .btn.primary { height: 40px; padding: 0 16px; }
+  .chat-box > .row.between { gap: 6px; }
+  .chat-box > .row.between > .row:first-child { min-width: 0; flex: 1; flex-wrap: wrap; }
+  .chat-composer { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .chat-chip { max-width: 100%; }
+  .chat-ai-body .card, .grp-ai .card { padding: 12px 12px; }
+  .chat-report .md table, .chat-ai-body .md table { max-width: calc(100vw - 96px); }
+  .grp-row { max-width: 92%; gap: 8px; }
+  .grp-av { width: 30px; }
+  .grp-av .avatar { width: 30px; height: 30px; font-size: 11px; }
+  .grp-ai { padding: 9px 11px; }
+  .grp-hint { padding-top: 6vh; }
+}

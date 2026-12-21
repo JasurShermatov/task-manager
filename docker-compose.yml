@@ -1,0 +1,27 @@
+# Mahalliy ishga tushirish:  cp .env.example .env && docker compose up -d --build
+# Sayt: http://localhost:3000   (API: http://localhost:8000)
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - appdata:/data
+    ports:
+      - "${API_PORT:-8000}:8000"
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://api:8000
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
+volumes:
+  appdata:
