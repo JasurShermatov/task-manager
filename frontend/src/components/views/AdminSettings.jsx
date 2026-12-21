@@ -4,6 +4,19 @@ import { post, put } from "@/lib/api";
 import { useApi, Spinner, Empty } from "@/components/ui";
 
 const SECRETS = ["anthropic_api_key", "openai_api_key"];
+
+/* Kalit maydoni: nima qo'yilganini ko'rish mumkin; brauzerning parol menejeri o'zi to'ldirib qo'ymaydi */
+function KeyInput({ value, onChange, placeholder }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="row gap-s">
+      <input className="input mono grow" type="text" value={value} onChange={onChange} placeholder={placeholder}
+        style={show || !value ? undefined : { WebkitTextSecurity: "disc" }}
+        autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} data-1p-ignore data-lpignore="true" data-form-type="other" />
+      {value ? <button type="button" className="btn ghost sm nowrap" onClick={() => setShow((x) => !x)}>{show ? "Yashirish" : "Ko'rsatish"}</button> : null}
+    </div>
+  );
+}
 const DAYS = [["1", "Du"], ["2", "Se"], ["3", "Ch"], ["4", "Pa"], ["5", "Ju"], ["6", "Sh"], ["7", "Ya"]];
 const KINDS = [["doc", "Hujjat / jadval"], ["msg", "Suhbat"], ["task", "Vazifa"], ["fact", "Fakt"]];
 const PROVIDER = { openai: "OpenAI", ollama: "Ollama (lokal)", hash: "Zaxira (kalitsiz)", auto: "Avtomatik" };
@@ -128,8 +141,7 @@ export default function AdminSettings({ user }) {
               <>
                 {!s.openai_api_key && <div className="adm-warn">OpenAI API kaliti kiritilmagan — AI ishlamaydi.</div>}
                 <Field label="OpenAI API kaliti" hint="Bitta kalit hammasiga: miya, ovozni matnga o'tkazish va xotira qidiruvi. platform.openai.com dan olinadi.">
-                  <input className="input mono" type="password" value={form.openai_api_key} onChange={set("openai_api_key")}
-                    placeholder={s.openai_api_key || "kiritilmagan"} autoComplete="new-password" />
+                  <KeyInput value={form.openai_api_key} onChange={set("openai_api_key")} placeholder={s.openai_api_key || "kiritilmagan"} />
                   {s.openai_api_key && <div><button type="button" className="btn ghost sm" onClick={() => clearKey("openai_api_key")}>Kalitni o'chirish</button></div>}
                 </Field>
                 <div className="grid c2">
@@ -145,8 +157,7 @@ export default function AdminSettings({ user }) {
               <>
                 {!s.anthropic_api_key && <div className="adm-warn">Claude API kaliti kiritilmagan — AI ishlamaydi.</div>}
                 <Field label="Claude API kaliti" hint="console.anthropic.com dan olinadigan API kaliti (sk-ant-api… bilan boshlanadi). Claude obunasi tokeni bu yerda ishlamaydi.">
-                  <input className="input mono" type="password" value={form.anthropic_api_key} onChange={set("anthropic_api_key")}
-                    placeholder={s.anthropic_api_key || "kiritilmagan"} autoComplete="new-password" />
+                  <KeyInput value={form.anthropic_api_key} onChange={set("anthropic_api_key")} placeholder={s.anthropic_api_key || "kiritilmagan"} />
                   {s.anthropic_api_key && <div><button type="button" className="btn ghost sm" onClick={() => clearKey("anthropic_api_key")}>Kalitni o'chirish</button></div>}
                 </Field>
                 <div className="grid c2">
@@ -174,8 +185,7 @@ export default function AdminSettings({ user }) {
               <div className="hint">OpenAI kaliti yuqorida, «AI miya» bo'limida kiritiladi — ovoz va xotira ham shu kalit bilan ishlaydi.</div>
             ) : (
             <Field label="OpenAI API kaliti" hint="Ovozni matnga o'tkazish va xotira qidiruvi uchun. platform.openai.com dan olinadi.">
-              <input className="input mono" type="password" value={form.openai_api_key} onChange={set("openai_api_key")}
-                placeholder={s.openai_api_key || "kiritilmagan"} autoComplete="new-password" />
+              <KeyInput value={form.openai_api_key} onChange={set("openai_api_key")} placeholder={s.openai_api_key || "kiritilmagan"} />
             </Field>
             )}
             <div className="grid c2">

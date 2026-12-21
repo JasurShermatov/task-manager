@@ -75,7 +75,7 @@ with TestClient(app) as c:
     assert call("DELETE", f"/api/sources/{sid}", parvina)[0] == 404
     # 7) chat tarixi, xotira, sozlamalar
     s, r = call("POST", "/api/chat", jasur, json={"text": "Sotuvni oshirish uchun nima qilay?"}); assert s == 200 and r["message"]["content"], r
-    s, r = call("PUT", "/api/settings", adm, json={"anthropic_api_key": "sk-ant-test-1234", "work_end": "19:00"}); assert s == 200
+    s, r = call("PUT", "/api/settings", adm, json={"anthropic_api_key": "sk-ant-api03-sinov-kalit-uzun-qiymat-1234", "work_end": "19:00"}); assert s == 200
     g = call("GET", "/api/settings", adm)[1]
     assert g["settings"]["anthropic_api_key"] == "••••1234" and g["settings"]["work_end"] == "19:00" and g["memory"]["chunks"] > 0
     assert call("PUT", "/api/users/3", adm, json={"active": False})[0] == 200 and call("GET", "/api/me", jasur)[0] == 401

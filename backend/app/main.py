@@ -4,6 +4,7 @@ import os
 import json
 import mimetypes
 import secrets
+import re
 import threading
 import time
 from pathlib import Path
@@ -92,7 +93,8 @@ def login(c):
 
 @api()
 def me(c):
-    return {"user": auth.public(c["user"]), "company": db.setting("company_name"), "mock": config.MOCK_LLM}
+    return {"user": auth.public(c["user"]), "company": db.setting("company_name"), "mock": config.MOCK_LLM,
+            "stt": bool(db.setting("openai_api_key"))}     # ovoz→matn serverda bormi (yo'q bo'lsa brauzer diktovkasi ishlaydi)
 
 
 @api()
@@ -236,6 +238,26 @@ def _clean_key(v: str) -> str:
     return "".join(ch for ch in (v or "") if 33 <= ord(ch) < 127)
 
 
+def _extract_key(raw: str) -> str:
+    """Qo'yilgan matn ichidan kalitning o'zini ajratib oladi (yonida nom, «Bearer», qo'shtirnoq, bo'shliq bo'lsa ham).
+    Kalit topilmasa — nima qo'yilganini ko'rsatib, aniq xato beradi."""
+    v = _clean_key(raw)
+    if not v:
+        return ""
+    spaced = "".join(ch if 33 <= ord(ch) < 127 else " " for ch in (raw or ""))   # yonidagi so'zlar kalitga yopishib qolmasin
+    m = re.search(r"sk-[A-Za-z0-9_\-]{20,}", spaced) or re.search(r"sk-[A-Za-z0-9_\-]{20,}", v)
+    if m:
+        return m.group(0)
+    seen = f"Siz qo'ygan matn «{v[:6]}…» bilan boshlanadi, uzunligi {len(v)} belgi."
+    if "sk-" in v:
+        raise ApiError("Bu kalitning qisqartirilgan ko'rinishi (masalan «sk-...AbCd»), to'liq kalit emas. Kalit sahifasidagi ro'yxatda faqat "
+                       "qisqartirilgani ko'rinadi — to'liq kalit faqat yaratilgan paytda bir marta beriladi. Yangi kalit yarating "
+                       "(Create new secret key) va chiqqan oynadagi «Copy» tugmasi bilan nusxalang. " + seen)
+    raise ApiError("Bu API kalit emas: ichida «sk-» bilan boshlanadigan kalit yo'q. " + seen + " Kalit sahifasida yangi kalit yarating "
+                   "(OpenAI: platform.openai.com → API keys → Create new secret key) va chiqqan oynadagi «Copy» tugmasi bilan nusxalang — "
+                   "kalit nomi yoki ro'yxatdagi qator emas, aynan kalitning o'zi kerak.")
+
+
 def _fix_keys():
     for k in config.SECRET_KEYS:      # avval saqlangan kalitlarni tozalaymiz
         r = db.one("SELECT value FROM settings WHERE key=?", (k,))
@@ -285,12 +307,9 @@ def settings_put(c):
         if k in config.SECRET_KEYS and (v.startswith("••••") or v == ""):
             continue   # o'zgartirilmagan
         if k in config.SECRET_KEYS:
-            v = _clean_key(v)
+            v = _extract_key(v)
             if not v:
                 continue
-            if not v.startswith("sk-"):
-                raise ApiError("Bu API kalit emas. Kalit «sk-» bilan boshlanadi: OpenAI kaliti platform.openai.com → API keys bo'limidan, "
-                               "Claude kaliti console.anthropic.com → API Keys bo'limidan olinadi. Login, parol yoki boshqa matn bu yerga qo'yilmaydi.")
         db.set_setting(k, v)
     _fix_keys()
     if memory.model_name() != before:

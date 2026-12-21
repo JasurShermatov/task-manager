@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, put, api, uploadFiles } from "@/lib/api";
+import { serverStt, dictationSupported, startDictation } from "@/lib/dictation";
 import { Md, TaskCard, Modal, Spinner, Empty, Avatar } from "@/components/ui";
 import { Attachments, isImage, cleanText, mmss } from "@/components/views/Chat";
 
@@ -142,6 +143,7 @@ export default function Group({ user, groupId, onBack }) {
   useEffect(() => () => {
     const r = rec.current;
     if (r.timer) clearInterval(r.timer);
+    if (r.dictation) r.dictation.abort();
     try { if (r.recorder && r.recorder.state !== "inactive") { r.recorder.onstop = null; r.recorder.stop(); } } catch {}
     if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
   }, []);
@@ -216,10 +218,35 @@ export default function Group({ user, groupId, onBack }) {
   async function toggleRec() {
     const r = rec.current;
     if (recording) {
+      if (r.dictation) { r.dictation.stop(); return; }
       try { if (r.recorder && r.recorder.state !== "inactive") r.recorder.stop(); } catch {}
       return;
     }
     setErr("");
+    // Serverda ovoz→matn kaliti bo'lmasa — brauzerning o'z diktovkasi (kalit kerak emas)
+    if (!(await serverStt())) {
+      if (!dictationSupported()) {
+        setErr("Ovozli xabar hozircha faqat Chrome, Edge yoki Safari brauzerida ishlaydi. Matn bilan yozing.");
+        return;
+      }
+      try {
+        r.dictation = startDictation({
+          onText: (got) => { if (alive.current) setText((p) => (p.trim() ? `${p.trimEnd()} ${got}` : got)); },
+          onError: (m) => { if (alive.current) setErr(m); },
+          onEnd: () => {
+            r.dictation = null;
+            if (r.timer) { clearInterval(r.timer); r.timer = null; }
+            if (alive.current) { setRecording(false); if (taRef.current) taRef.current.focus(); }
+          },
+        });
+        setRecSec(0); setRecording(true);
+        r.timer = setInterval(() => setRecSec((x) => x + 1), 1000);
+      } catch {
+        r.dictation = null;
+        setErr("Ovoz yozishni boshlab bo'lmadi");
+      }
+      return;
+    }
     if (typeof navigator === "undefined" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
       setErr("Bu brauzer ovoz yozishni qo'llab-quvvatlamaydi");
       return;
