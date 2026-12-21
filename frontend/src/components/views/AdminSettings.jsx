@@ -47,6 +47,7 @@ export default function AdminSettings({ user }) {
   if (loading || !form || !data) return <div className="page"><Empty><Spinner /></Empty></div>;
 
   const s = data.settings;
+  const prov = form.llm_provider === "openai" || form.llm_provider === "anthropic" ? form.llm_provider : (data.active_provider || "openai");
   const mem = data.memory || { chunks: 0, indexed: 0, by_kind: {}, provider: "", model: "", facts: 0 };
   const usage = data.usage || [];
   const set = (k) => (e) => { setMsg({ ok: "", err: "" }); setForm((p) => ({ ...p, [k]: e.target.value })); };
@@ -115,48 +116,62 @@ export default function AdminSettings({ user }) {
           </div>
 
           <div className="card col">
-            <div><div className="h2">AI miya</div><div className="sub small">Chat, vazifani ajratish, javobni tekshirish va tahlil shu model orqali ishlaydi. Bitta provayder tanlanadi.</div></div>
+            <div><div className="h2">AI miya</div><div className="sub small">Chat, vazifani ajratish, javobni tekshirish va tahlil shu model orqali ishlaydi.</div></div>
             <Field label="Provayder" hint={`Hozir ishlayapti: ${data.active_provider === "openai" ? "OpenAI" : "Claude"} · ${data.active_model || "—"}`}>
-              <select className="select" value={form.llm_provider || "auto"} onChange={set("llm_provider")}>
-                <option value="auto">Avtomatik (Claude kaliti bo'lsa Claude, faqat OpenAI kaliti bo'lsa OpenAI)</option>
-                <option value="openai">OpenAI (GPT-6.3 Astra)</option>
+              <select className="select" value={prov} onChange={set("llm_provider")}>
+                <option value="openai">OpenAI — GPT-6.3 Astra</option>
                 <option value="anthropic">Claude (Anthropic)</option>
               </select>
             </Field>
-            {data.active_provider === "openai" && !s.openai_api_key && <div className="adm-warn">OpenAI API kaliti kiritilmagan — AI ishlamaydi. Kalit pastdagi «Ovoz va xotira» bo'limida.</div>}
-            {data.active_provider !== "openai" && !s.anthropic_api_key && <div className="adm-warn">Claude API kaliti kiritilmagan — AI ishlamaydi.</div>}
-            <div className="grid c2">
-              <Field label="OpenAI asosiy modeli" hint="Chat uchun, masalan gpt-6.3-astra">
-                <input className="input mono" value={form.openai_llm_model || ""} onChange={set("openai_llm_model")} />
-              </Field>
-              <Field label="OpenAI tezkor modeli" hint="Javobni tekshirish uchun. Arzonroq model qo'ysangiz xarajat kamayadi.">
-                <input className="input mono" value={form.openai_fast_model || ""} onChange={set("openai_fast_model")} />
-              </Field>
-            </div>
-            <Field label="Claude API kaliti" hint="Faqat Claude tanlanganda kerak. console.anthropic.com dan olinadi.">
-              <input className="input mono" type="password" value={form.anthropic_api_key} onChange={set("anthropic_api_key")}
-                placeholder={s.anthropic_api_key || "kiritilmagan"} autoComplete="new-password" />
-            </Field>
-            <div className="grid c2">
-              <Field label="Claude asosiy modeli" hint="Masalan claude-opus-5-5">
-                <input className="input mono" value={form.llm_model || ""} onChange={set("llm_model")} />
-              </Field>
-              <Field label="Claude tezkor modeli" hint="Masalan claude-sonnet-5-5">
-                <input className="input mono" value={form.llm_fast_model || ""} onChange={set("llm_fast_model")} />
-              </Field>
-            </div>
-            <label className="adm-check">
-              <input type="checkbox" checked={form.web_search === "1"} onChange={setBool("web_search")} />
-              <span>Internetdan qidirishga ruxsat (hozircha faqat Claude bilan ishlaydi)</span>
-            </label>
+            {prov === "openai" ? (
+              <>
+                {!s.openai_api_key && <div className="adm-warn">OpenAI API kaliti kiritilmagan — AI ishlamaydi.</div>}
+                <Field label="OpenAI API kaliti" hint="Bitta kalit hammasiga: miya, ovozni matnga o'tkazish va xotira qidiruvi. platform.openai.com dan olinadi.">
+                  <input className="input mono" type="password" value={form.openai_api_key} onChange={set("openai_api_key")}
+                    placeholder={s.openai_api_key || "kiritilmagan"} autoComplete="new-password" />
+                </Field>
+                <div className="grid c2">
+                  <Field label="Asosiy model" hint="Chat va tahlil uchun">
+                    <input className="input mono" value={form.openai_llm_model || ""} onChange={set("openai_llm_model")} />
+                  </Field>
+                  <Field label="Tezkor model" hint="Javobni tekshirish uchun. Arzonroq model qo'ysangiz xarajat kamayadi.">
+                    <input className="input mono" value={form.openai_fast_model || ""} onChange={set("openai_fast_model")} />
+                  </Field>
+                </div>
+              </>
+            ) : (
+              <>
+                {!s.anthropic_api_key && <div className="adm-warn">Claude API kaliti kiritilmagan — AI ishlamaydi.</div>}
+                <Field label="Claude API kaliti" hint="console.anthropic.com dan olinadi.">
+                  <input className="input mono" type="password" value={form.anthropic_api_key} onChange={set("anthropic_api_key")}
+                    placeholder={s.anthropic_api_key || "kiritilmagan"} autoComplete="new-password" />
+                </Field>
+                <div className="grid c2">
+                  <Field label="Asosiy model" hint="Masalan claude-opus-5-5">
+                    <input className="input mono" value={form.llm_model || ""} onChange={set("llm_model")} />
+                  </Field>
+                  <Field label="Tezkor model" hint="Masalan claude-sonnet-5-5">
+                    <input className="input mono" value={form.llm_fast_model || ""} onChange={set("llm_fast_model")} />
+                  </Field>
+                </div>
+                <label className="adm-check">
+                  <input type="checkbox" checked={form.web_search === "1"} onChange={setBool("web_search")} />
+                  <span>Internetdan qidirishga ruxsat</span>
+                </label>
+              </>
+            )}
           </div>
 
           <div className="card col">
             <div><div className="h2">Ovoz va xotira</div><div className="sub small">Ovozli xabar va xotira qidiruvi (embedding) sozlamalari.</div></div>
-            <Field label="OpenAI API kaliti" hint="Bitta kalit: miya (OpenAI tanlansa), ovozni matnga o'tkazish va xotira qidiruvi uchun. platform.openai.com dan olinadi.">
+            {prov === "openai" ? (
+              <div className="hint">OpenAI kaliti yuqorida, «AI miya» bo'limida kiritiladi — ovoz va xotira ham shu kalit bilan ishlaydi.</div>
+            ) : (
+            <Field label="OpenAI API kaliti" hint="Ovozni matnga o'tkazish va xotira qidiruvi uchun. platform.openai.com dan olinadi.">
               <input className="input mono" type="password" value={form.openai_api_key} onChange={set("openai_api_key")}
                 placeholder={s.openai_api_key || "kiritilmagan"} autoComplete="new-password" />
             </Field>
+            )}
             <div className="grid c2">
               <Field label="Ovoz→matn modeli">
                 <input className="input mono" value={form.stt_model || ""} onChange={set("stt_model")} />

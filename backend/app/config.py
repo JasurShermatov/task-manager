@@ -37,7 +37,7 @@ CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localh
 
 # Baza bo'sh bo'lganda ishlatiladigan boshlang'ich qiymatlar (keyin admin paneldan o'zgaradi)
 DEFAULT_SETTINGS = {
-    # miya: auto | anthropic | openai  (auto: Claude kaliti bo'lsa Claude, faqat OpenAI kaliti bo'lsa OpenAI)
+    # miya: auto | openai | anthropic  (auto: OpenAI; faqat Claude kaliti kiritilgan bo'lsa Claude)
     "llm_provider": os.environ.get("LLM_PROVIDER", "auto"),
     "openai_llm_model": os.environ.get("OPENAI_LLM_MODEL", "gpt-6.3-astra"),
     "openai_fast_model": os.environ.get("OPENAI_FAST_MODEL", "gpt-6.3-astra"),

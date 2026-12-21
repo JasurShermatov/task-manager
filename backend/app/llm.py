@@ -34,7 +34,8 @@ def provider() -> str:
     p = db.setting("llm_provider", "auto")
     if p in ("anthropic", "openai"):
         return p
-    return "openai" if db.setting("openai_api_key") and not db.setting("anthropic_api_key") else "anthropic"
+    # avtomatik: standart — OpenAI; faqat Claude kaliti kiritilgan bo'lsa (OpenAI kaliti yo'q) — Claude
+    return "anthropic" if db.setting("anthropic_api_key") and not db.setting("openai_api_key") else "openai"
 
 
 def resolve_model(model=None) -> str:
